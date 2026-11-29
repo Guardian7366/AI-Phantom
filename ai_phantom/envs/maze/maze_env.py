@@ -265,6 +265,30 @@ class MazeEnv:
         info = self._make_info(done=False, bumped=False, reached=False, looped=False, loop_reason=None)
         return obs, info
 
+    def load_case(self, walls: np.ndarray, agent: Pos, goal: Pos) -> Tuple[np.ndarray, Dict[str, Any]]:
+        """
+        Carga un caso exacto (paredes + inicio + meta), p.ej. de un conjunto de
+        evaluación congelado. Equivale a reset(phase=1) pero sin muestreo aleatorio.
+        """
+        self.walls = np.array(walls, dtype=bool, copy=True)
+        self.t = 0
+        self.visited.fill(0)
+        self._pos_hist.clear()
+        self._no_progress = 0
+        self._loop_hits = 0
+
+        self.agent = (int(agent[0]), int(agent[1]))
+        self.goal = (int(goal[0]), int(goal[1]))
+        self._dist_map = bfs_distance_map(self.walls, self.goal)
+
+        self.visited[self.agent] += 1
+        self._pos_hist.append(self.agent)
+        self._last_dist = int(self._dist_map[self.agent[0], self.agent[1]])
+
+        obs = self._make_obs()
+        info = self._make_info(done=False, bumped=False, reached=False, looped=False, loop_reason=None)
+        return obs, info
+
     def step(self, action: int) -> Tuple[np.ndarray, float, bool, Dict[str, Any]]:
         done = False
         action = int(action)
