@@ -28,13 +28,18 @@ from ai_phantom.planners.bfs import bfs_plan, path_to_actions
 from ai_phantom.agents.ppo.action_mask import mask_invalid_actions
 from ai_phantom.agents.ppo.logits_utils import sanitize_logits_keep_neginf
 from ai_phantom.agents.ppo.logits_utils_extra import fix_all_neginf_rows
+from ai_phantom.eval import evaluate_cases, load_or_build_set
 
 # ------------------------------
 # Auto-stop cuando PPO llega a SR objetivo en TEST_FINAL
 # ------------------------------
 STOP_ON_PPO_SR = True
-STOP_PPO_SR = 0.95
-STOP_PPO_STREAK_N = 2          # evaluaciones seguidas requeridas
+# Punto 1: el criterio de parada ya NO usa un SR puntual sobre 140 casos.
+#   1) VAL fijo (val_v1, game-mode) >= STOP_CANDIDATE_SR  -> se corre TEST fijo (test_v1, 2000 casos)
+#   2) se detiene solo si TEST: SR >= STOP_PPO_SR  y  límite inferior Wilson95 >= STOP_MIN_LOWER
+STOP_PPO_SR = 0.99
+STOP_MIN_LOWER = 0.98
+STOP_CANDIDATE_SR = 0.985
 STOP_SAVE_PATH = "results/checkpoints/final_phase1.pt"
 WALLS_SEED = 777
 
@@ -247,7 +252,12 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
 
     os.makedirs("results/checkpoints", exist_ok=True)
 
-    logger = RunLogger.create(base_dir="results/runs", run_name="phase1")
+    run_name = os.getenv("AI_PHANTOM_RUN_NAME") or f"phase1_{time.strftime('%Y%m%d_%H%M%S')}"
+    logger = RunLogger.create(base_dir="results/runs", run_name=run_name)
+
+    # ✅ Conjuntos de evaluación CONGELADOS (ver ai_phantom/eval/fixed_sets.py)
+    val_fs = load_or_build_set("val_v1")      # gate / promoción / BEST
+    test_fs = load_or_build_set("test_v1")    # solo veredicto de parada
 
     # ------------------------------
     # ✅ Hard interleaving (reduce distribution shift)
@@ -406,19 +416,11 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                 restore_rng=False,
             )
 
-        # Test final PPO puro (oficial)
-        test_ppo = evaluator.evaluate(
-            EvalConfig(
-                episodes=int(eval_eps_test_final),
-                phase=1,
-                seed_base=71_000,
-                deterministic=True,
-                rebuild_walls_each_episode=True,
-                walls_seed_base=WALLS_SEED + 900_000,
-                wall_prob=float(WALL_P_FINAL),
-                hybrid=False,
-            )
-        )
+        # Test final PPO puro (oficial): set congelado test_v1, modo juego
+        _r = evaluate_cases(trainer.model, test_fs, env_cfg, mode="game")
+        test_ppo = {"sr": _r["sr"], "avg_steps": _r["avg_steps_success"]}
+        if verbose:
+            print(f"   TEST_v1 game: SR={_r['sr']:.4f} IC95=[{_r['ci_low']:.4f},{_r['ci_high']:.4f}] causes={_r['causes']}")
 
         # Hybrid A
         test_h = evaluator.evaluate(
@@ -502,7 +504,8 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
         good_streak = int(extra.get("good_streak", 0))
         bad_gate_streak = int(extra.get("bad_gate_streak", 0))
 
-        best_test_sr_final = float(extra.get("best_test_sr_det_multiwalls_final", -1.0))
+        # ✅ Solo se respeta el BEST medido en el VAL fijo (las mediciones viejas eran sobre 140 casos reusados)
+        best_test_sr_final = float(extra.get("best_val_fixed_sr", -1.0))
 
         # --- Restaurar finisher floors ---
         ent_floor = float(extra.get("ent_floor", ent_floor))
@@ -570,7 +573,7 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
     mismatch_ent_floor = 0.0012      # piso temporal de entropía durante boost
     mismatch_lr_max = 1.20e-4        # techo temporal de LR durante boost (sigues teniendo adaptive KL)
 
-    total_updates = 800
+    total_updates = int(os.getenv("AI_PHANTOM_TOTAL_UPDATES", "800"))
     eval_every = 25
 
     # Eval sizes (FAST vs TEST)
@@ -1130,18 +1133,11 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                     )
                 )
 
-                test_ppo = evaluator.evaluate(
-                    EvalConfig(
-                        episodes=int(eval_eps_test_final),
-                        phase=1,
-                        seed_base=71_000,
-                        deterministic=True,
-                        rebuild_walls_each_episode=True,
-                        walls_seed_base=WALLS_SEED + 900_000,
-                        wall_prob=float(WALL_P_FINAL),
-                        hybrid=False,  # ✅ PPO puro
-                    )
-                )
+                # ✅ PPO puro, VAL fijo (600 casos congelados, por lotes).
+                #    "game" = lo que ve el jugador; "strict" = el criterio viejo de entrenamiento.
+                val_game = evaluate_cases(trainer.model, val_fs, env_cfg, mode="game")
+                val_strict = evaluate_cases(trainer.model, val_fs, env_cfg, mode="strict")
+                test_ppo = {"sr": val_game["sr"], "avg_steps": val_game["avg_steps_success"]}
 
                 test_h = evaluator.evaluate(
                     EvalConfig(
@@ -1259,7 +1255,8 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                         f"bfs_try={test_b_h.get('bfs_try_steps', 0)} fail={test_b_h.get('bfs_fail_steps', 0)}"
                     )
                     print(
-                        f"   TEST_FINAL_PPO(wp={WALL_P_FINAL:.3f}): SR={test_ppo['sr']:.3f} avg_steps={test_ppo['avg_steps']:.1f}"
+                        f"   VAL_FIXED_PPO game: SR={val_game['sr']:.3f} IC95=[{val_game['ci_low']:.3f},{val_game['ci_high']:.3f}] "
+                    f"causes={val_game['causes']} | strict SR={val_strict['sr']:.3f}"
                     )
 
                 # --- Métricas oficiales separadas ---
@@ -1277,14 +1274,30 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                 # ------------------------------
                 # ✅ AUTO-STOP: si PPO (oficial) alcanza SR objetivo sostenido, guardar y salir
                 # ------------------------------
-                if bool(STOP_ON_PPO_SR):
-                    if float(sr_test_ppo) >= float(STOP_PPO_SR):
-                        stop_sr_streak += 1
-                    else:
-                        stop_sr_streak = 0
+                if bool(STOP_ON_PPO_SR) and float(sr_test_ppo) >= float(STOP_CANDIDATE_SR):
+                    # Candidato: confirmamos en el TEST congelado (2000 casos, nunca usado para entrenar/elegir BEST)
+                    test_stop = evaluate_cases(trainer.model, test_fs, env_cfg, mode="game")
+                    logger.log(
+                        {
+                            "kind": "test_stop",
+                            "upd": int(upd),
+                            "n": int(test_stop["n"]),
+                            "sr": float(test_stop["sr"]),
+                            "ci_low": float(test_stop["ci_low"]),
+                            "ci_high": float(test_stop["ci_high"]),
+                            "path_stretch": float(test_stop["path_stretch"]),
+                            "cause_timeout": int(test_stop["causes"]["timeout"]),
+                            "cause_loop": int(test_stop["causes"]["loop"]),
+                            "cause_other": int(test_stop["causes"]["other"]),
+                        }
+                    )
+                    if verbose:
+                        print(
+                            f"   TEST_STOP(test_v1 n={test_stop['n']}): SR={test_stop['sr']:.4f} "
+                            f"IC95=[{test_stop['ci_low']:.4f},{test_stop['ci_high']:.4f}] causes={test_stop['causes']}"
+                        )
 
-                    if stop_sr_streak >= int(STOP_PPO_STREAK_N):
-                        # Guardar checkpoint FINAL (modelo + optimizer + estado de currículo + RNG)
+                    if (float(test_stop["sr"]) >= float(STOP_PPO_SR)) and (float(test_stop["ci_low"]) >= float(STOP_MIN_LOWER)):
                         save_checkpoint(
                             STOP_SAVE_PATH,
                             model=trainer.model,
@@ -1292,13 +1305,17 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                             extra={
                                 "phase": 1,
                                 "obs_shape": obs_shape,
-                                "final_stop_reason": "ppo_sr_target_reached",
+                                "final_stop_reason": "fixed_test_target_reached",
                                 "final_stop_target_sr": float(STOP_PPO_SR),
-                                "final_stop_streak_n": int(STOP_PPO_STREAK_N),
-                                "final_stop_sr_ppo": float(sr_test_ppo),
+                                "final_stop_min_lower": float(STOP_MIN_LOWER),
+                                "final_stop_sr_ppo": float(test_stop["sr"]),
+                                "final_stop_ci_low": float(test_stop["ci_low"]),
+                                "final_stop_ci_high": float(test_stop["ci_high"]),
+                                "final_stop_causes": dict(test_stop["causes"]),
                                 "final_stop_min_test_hybrid": float(min_test_hybrid),
                                 "final_stop_hybrid_bfs_rate": float(hy_bfs),
-                                "best_test_sr_det_multiwalls_final": float(best_test_sr_final),
+                                "best_val_fixed_sr": float(best_test_sr_final),
+                                "best_test_sr_det_multiwalls_final": float(test_stop["sr"]),
                                 "best_val_sr_any": float(best_val_sr_any),
                                 "cur_stage": int(cur_stage),
                                 "cur_wall_prob": float(cur_wall_prob),
@@ -1324,29 +1341,19 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                                 "clip_floor": float(clip_floor),
                                 "early_stop_kl_mult": float(trainer.cfg.early_stop_kl_mult),
                                 "has_bc": bool(has_bc),
-                                "last_test_sr_ppo": float(sr_test_ppo),
-                                "last_test_sr_hybrid_min": float(min_test_hybrid),
-                                "last_test_hybrid_bfs_rate": float(hy_bfs),
                             },
                             save_rng=True,
                         )
-
                         if verbose:
-                            print(
-                                f"✅ AUTO-STOP: TEST_FINAL_PPO SR={sr_test_ppo:.3f} "
-                                f">= {STOP_PPO_SR:.2f} for {stop_sr_streak}/{STOP_PPO_STREAK_N} evals. "
-                                f"Saved: {STOP_SAVE_PATH}"
-                            )
+                            print(f"✅ AUTO-STOP: TEST fijo SR={test_stop['sr']:.4f} lower95={test_stop['ci_low']:.4f}. Saved: {STOP_SAVE_PATH}")
 
-                        # ---- RESTORE RNG (igual que al final del eval) ----
                         random.setstate(py_state)
                         np.random.set_state(np_state)
                         torch.set_rng_state(torch_state)
                         if torch.cuda.is_available() and cuda_state is not None:
                             torch.cuda.set_rng_state_all(cuda_state)
-
                         return
-                    
+
                 # ------------------------------
                 # ✅ Finisher mode (empujar SR→1.0)
                 # ------------------------------
@@ -1442,6 +1449,7 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                         extra={
                             "phase": 1,
                             "obs_shape": obs_shape,
+                            "best_val_fixed_sr": float(best_test_sr_final),
                             "best_test_sr_det_multiwalls_final": float(best_test_sr_final),
                             "best_val_sr_any": float(best_val_sr_any),
                             "cur_stage": int(cur_stage),
@@ -1499,6 +1507,22 @@ def main(env_cfg: MazeConfig, train_env: MazeEnv, verbose=False) -> iter[tuple[i
                         "good_streak": int(good_streak),
                         "need_k": int(need_k),
                         "bad_gate_streak": int(bad_gate_streak),
+                    }
+                )
+
+                logger.log(
+                    {
+                        "kind": "val_fixed",
+                        "upd": int(upd),
+                        "n": int(val_game["n"]),
+                        "sr_game": float(val_game["sr"]),
+                        "ci_low": float(val_game["ci_low"]),
+                        "ci_high": float(val_game["ci_high"]),
+                        "sr_strict": float(val_strict["sr"]),
+                        "path_stretch": float(val_game["path_stretch"]),
+                        "cause_timeout": int(val_game["causes"]["timeout"]),
+                        "cause_loop_strict": int(val_strict["causes"]["loop"]),
+                        "best_val_fixed_sr": float(best_test_sr_final),
                     }
                 )
 
