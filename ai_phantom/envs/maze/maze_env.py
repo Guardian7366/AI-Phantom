@@ -8,6 +8,7 @@ from collections import deque
 import numpy as np
 
 from .maze_utils import bfs_distance_map, in_bounds, manhattan, sample_free_cell
+from .generators import generate_maze
 
 Pos = Tuple[int, int]
 
@@ -20,6 +21,14 @@ class MazeConfig:
     # Laberinto fijo (fase 0/1)
     use_walls: bool = False
     wall_prob: float = 0.25  # solo si use_walls=True
+
+    # ✅ Punto 4: laberintos procedurales (opcional, ver generators.py)
+    # "noise" = ruido aleatorio de siempre (comportamiento por defecto, sets v1 intactos).
+    # "backtracker" | "prim" | "wilson" | "mix" = laberinto real conexo; wall_prob se ignora.
+    maze_generator: str = "noise"
+    maze_braid: float = 0.0        # prob. de abrir cada callejón (crea ciclos)
+    maze_rooms: int = 0            # salitas 3x3 abiertas por mapa
+    maze_spare_open: float = 0.2   # apertura de la franja sobrante en tamaños pares
 
     max_steps: int = 256
     min_manhattan: int = 6  # para fase 1: evitar start/goal demasiado cerca
@@ -128,6 +137,22 @@ class MazeEnv:
         h, w = self.cfg.height, self.cfg.width
         walls = np.zeros((h, w), dtype=bool)
 
+        self.carve_order = []  # orden de tallado (solo generadores procedurales)
+
+        if self.cfg.use_walls and self._uses_generator():
+            res = generate_maze(
+                str(self.cfg.maze_generator),
+                self.rng,
+                h,
+                w,
+                braid=float(self.cfg.maze_braid),
+                rooms=int(self.cfg.maze_rooms),
+                spare_open=float(self.cfg.maze_spare_open),
+                record=True,
+            )
+            self.carve_order = res.carve_order
+            return res.walls
+
         if self.cfg.use_walls:
             p = float(self.cfg.wall_prob)
             walls = self.rng.random((h, w)) < p
@@ -137,6 +162,9 @@ class MazeEnv:
             walls[h - 1, w - 1] = False
 
         return walls
+
+    def _uses_generator(self) -> bool:
+        return str(getattr(self.cfg, "maze_generator", "noise") or "noise").lower() != "noise"
 
     def rebuild_walls(self, *, seed: Optional[int] = None, wall_prob: Optional[float] = None) -> None:
         self._dist_map = None
@@ -173,8 +201,10 @@ class MazeEnv:
 
             # --- Heurística “solvable enough” ---
             # Queremos que exista una región conectada grande, y que haya celdas libres suficientes.
+            # Los laberintos procedurales son conexos por construcción: solo aplicamos
+            # el chequeo de pareja bien separada (min_far) más abajo.
             free = int((~walls).sum())
-            if free < int(self.cfg.height * self.cfg.width * 0.35):
+            if (not self._uses_generator()) and free < int(self.cfg.height * self.cfg.width * 0.35):
                 continue  # demasiado bloqueado
 
             # Distancias desde una celda libre (0,0 si es libre)
@@ -190,7 +220,7 @@ class MazeEnv:
             reachable = int((dm >= 0).sum())
 
             # Requerimos conectividad decente
-            if reachable < int(self.cfg.height * self.cfg.width * 0.45):
+            if (not self._uses_generator()) and reachable < int(self.cfg.height * self.cfg.width * 0.45):
                 continue
 
             # ✅ Menos sesgo que "esquina-esquina":
