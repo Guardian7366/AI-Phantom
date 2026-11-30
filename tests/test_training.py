@@ -207,3 +207,32 @@ def test_cli_exits_nonzero_when_training_fails(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         train_v2.main()
     assert "fallido" in str(e.value)
+
+
+def test_game_samples_the_same_mazes_as_the_training_curriculum_end():
+    from collections import Counter
+    from ai_phantom.envs.maze.curriculum import sample_game_stage
+    names = Counter(sample_game_stage().name for _ in range(1000))
+    last = DEFAULT_MAZE_CURRICULUM[-1].name
+    assert names[last] > 600                                 # domina la etapa final
+    assert len(names) == len(DEFAULT_MAZE_CURRICULUM)        # y repasa todas las anteriores
+    sp = StageSampler(DEFAULT_MAZE_CURRICULUM, start=0)      # el mismo muestreo que el final del entrenamiento
+    assert sp.current_index(1.0) == len(DEFAULT_MAZE_CURRICULUM) - 1
+
+
+def test_game_uses_curriculum_mazes_with_v2_checkpoint():
+    from utils.conf import V2_CKPT
+    if not os.path.exists(V2_CKPT) or os.path.getsize(V2_CKPT) < 10_000:
+        pytest.skip("checkpoint v2 no disponible (git lfs pull)")
+    import pygame
+    pygame.init()
+    from utils.conf import Config
+    from utils.maze_game import MazeGameScreen
+    g = MazeGameScreen(Config())
+    seen = set()
+    for _ in range(40):
+        g._new_episode()
+        seen.add(g.maze_stage_name)
+        stage = next(s for s in DEFAULT_MAZE_CURRICULUM if s.name == g.maze_stage_name)
+        assert g.maze_env.cfg.maze_generator == stage.generator
+    assert any(n.startswith("maze_") for n in seen)

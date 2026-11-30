@@ -38,7 +38,7 @@ from ai_phantom.agents.ppo.factory import arch_from_extra, arch_of, build_model
 from ai_phantom.agents.ppo.recurrent_model import RecurrentConvActorCritic
 from ai_phantom.core import RunLogger, save_checkpoint, set_global_seed
 from ai_phantom.envs.maze import MazeConfig, MazeEnv
-from ai_phantom.envs.maze.curriculum import DEFAULT_MAZE_CURRICULUM, MazeStage, apply_stage
+from ai_phantom.envs.maze.curriculum import DEFAULT_MAZE_CURRICULUM, StageSampler, apply_stage
 from ai_phantom.eval import evaluate_cases, load_or_build_set
 
 TRAIN_SEED_BASE = 50_000_000   # lejos de los seeds de los sets congelados (5M-18M)
@@ -142,34 +142,6 @@ class Replay:
         idx = np.random.randint(0, self.n, size=b)
         return (torch.from_numpy(self.obs[idx].astype(np.float32)),
                 torch.from_numpy(self.y[idx]), torch.from_numpy(self.v[idx]))
-
-
-# ------------------------------------------------------------------
-# Currículo de laberintos para el entrenamiento
-# ------------------------------------------------------------------
-class StageSampler:
-    """
-    Elige la etapa del currículo para cada episodio nuevo.
-
-    La etapa "actual" avanza con el progreso de la sesión (0..1) desde
-    `start`; el 30 % de los episodios repasa una etapa anterior al azar para
-    no olvidar lo ya aprendido (p. ej. el ruido, donde el fantasma ya es casi perfecto).
-    """
-
-    def __init__(self, stages: Sequence[MazeStage] = DEFAULT_MAZE_CURRICULUM, start: int = 0, review: float = 0.3):
-        self.stages = list(stages)
-        self.start = int(max(0, min(start, len(self.stages) - 1)))
-        self.review = float(review)
-
-    def current_index(self, progress: float) -> int:
-        span = len(self.stages) - self.start
-        return self.start + min(span - 1, int(max(0.0, min(1.0, progress)) * span))
-
-    def pick(self, progress: float) -> int:
-        cur = self.current_index(progress)
-        if cur > 0 and random.random() < self.review:
-            return random.randint(0, cur - 1)
-        return cur
 
 
 # ------------------------------------------------------------------

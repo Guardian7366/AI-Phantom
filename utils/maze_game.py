@@ -12,11 +12,13 @@ import torch
 
 from ai_phantom.agents.ppo import Policy
 from ai_phantom.agents.ppo.factory import arch_from_extra, build_model
+from ai_phantom.agents.ppo.recurrent_model import RecurrentConvActorCritic
 from ai_phantom.behavior import (
     BrainConfig, GhostBrain, GhostState, PlayerConfig, Stamina, neighbors, spawn_far_hidden,
 )
 from ai_phantom.behavior.pilot import RLPilot
 from ai_phantom.core import load_checkpoint, select_device
+from ai_phantom.envs.maze.curriculum import apply_stage, sample_game_stage
 from ai_phantom.envs.maze.maze_env import MazeConfig, MazeEnv
 from ai_phantom.envs.maze.maze_utils import bfs_distance_map  # BFS SOLO para reachability/distancia (NO control)
 from utils.start_menu import Icon_Button, SettingsPanel
@@ -347,8 +349,18 @@ class MazeGameScreen:
 
         seed = random.randint(0, 999999)
 
+        wall_prob = float(self.cur_wall_prob)
+        self.maze_stage_name = "noise"
+        if self.model_arch == RecurrentConvActorCritic.arch_name and bool(getattr(self.maze_cfg, "use_walls", False)):
+            # Mismos laberintos que el entrenamiento v2 (etapa final del currículo + repaso de etapas
+            # anteriores): lo que se juega equivale, en dificultad, a lo que la red practicó.
+            st = sample_game_stage()
+            apply_stage(self.maze_cfg, st)
+            wall_prob = float(st.wall_prob)
+            self.maze_stage_name = st.name
+
         if getattr(self.maze_env, "rebuild_walls", None) is not None and bool(getattr(self.maze_cfg, "use_walls", False)):
-            self.maze_env.rebuild_walls(seed=int(seed), wall_prob=float(self.cur_wall_prob))
+            self.maze_env.rebuild_walls(seed=int(seed), wall_prob=wall_prob)
 
         obs, info = self.maze_env.reset(seed=int(seed), phase=int(self.phase))
         self._obs = obs
@@ -645,6 +657,7 @@ class MazeGameScreen:
         put_line(f"PPO SR: {self.model_sr:.3f}" if self.model_sr >= 0 else "PPO SR: unknown")
         if self.cur_stage >= 0:
             put_line(f"STAGE: {self.cur_stage}")
+        put_line(f"MAZE: {getattr(self, 'maze_stage_name', 'noise').upper()}")
         #put_line(f"MIN_MANHATTAN: {self.cur_min_manhattan}")
         put_line(f"MAX_STEPS: {self.max_steps}")
         put_line(f"DIST_CAP: {self.dist_cap}")

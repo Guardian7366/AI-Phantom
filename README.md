@@ -48,6 +48,11 @@ Entrena el **fantasma v2** (red recurrente sin canal BFS, DAgger) en vivo, con e
   terminar la sesión validando antes de guardar. La validación no cuenta contra el tiempo de la sesión.
 - Una sesión dura 10 minutos de entrenamiento activo (`AI_PHANTOM_TRAIN_MINUTES` la ajusta). Repetirla sigue mejorando.
 
+**Entrenar y jugar usan los mismos laberintos.** `StageSampler` (`ai_phantom/envs/maze/curriculum.py`) es la fuente única:
+el entrenamiento lo recorre de la etapa inicial a la final, y el juego (con el checkpoint v2) usa `sample_game_stage()`,
+es decir, la distribución de la etapa final (≈70 % `maze_hard`, el resto repasa etapas anteriores). El juego lo muestra
+en `MAZE:` del panel INFO. Los checkpoints v1 siguen jugando en ruido.
+
 La percepción parcial y la energía del jugador no se entrenan: son el cerebro con reglas de `ai_phantom/behavior`,
 que decide **a dónde** ir. Esta red aprende **cómo** llegar, por eso el entrenamiento usa la posición real de la meta.
 El pipeline v1 (PPO/BC por fases) sigue disponible por línea de comandos (abajo) pero ya no se usa desde la interfaz.
