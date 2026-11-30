@@ -19,7 +19,11 @@ SOUNDS_PATH = os.path.join(ASSETS_PATH, "sounds")
 IMAGES_PATH = os.path.join(ASSETS_PATH, "images")
 FONTS_PATH = os.path.join(ASSETS_PATH, "fonts")
 
-# Training checkpoints paths
+# Checkpoint del fantasma v2 (el que usa el juego primero y el que entrena la pantalla TRAINING)
+V2_CKPT = "results/checkpoints/v2/ghost_v2_nobfs.pt"
+V2_BACKUP_DIR = "results/checkpoints/v2/backup"   # RESTART guarda aquí el checkpoint anterior (no se versiona)
+
+# Checkpoints del pipeline v1 (siguen siendo válidos para el juego si no existe el v2)
 PHASE_0 = "results/checkpoints/best_phase0.pt"
 PHASE_BC = "results/checkpoints/bc_phase1.pt"
 PHASE_1 = "results/checkpoints/best_phase1.pt"
