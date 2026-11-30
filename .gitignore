@@ -14,3 +14,6 @@ tempCodeRunnerFile.py
 
 # Resultados regenerables: las métricas de cada corrida no se versionan
 results/runs/
+
+# Respaldos que crea RESTART en la pantalla TRAINING
+results/checkpoints/v2/backup/

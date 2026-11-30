@@ -25,10 +25,37 @@ Si ya clonaste sin LFS, ejecuta `git lfs pull`. Todos los comandos se lanzan des
 python main.py
 ```
 
-En el menú elige **Maze** para entrenar desde la interfaz o **Maze Game** para jugar contra el fantasma.
+En el menú elige **Maze** para entrenar desde la interfaz (ver «Pantalla TRAINING») o **Maze Game** para jugar contra el fantasma.
 El juego busca el checkpoint en este orden (ver `utils/maze_game.py`): v2 (`results/checkpoints/v2/ghost_v2_nobfs.pt`),
 luego `final_phase1.pt`, `best_phase1.pt` y `best_phase0.pt`. Sin ningún checkpoint, **Maze Game** aparece bloqueado.
 Los checkpoints guardan su arquitectura, así que el juego construye la red correcta.
+
+## Pantalla TRAINING (menú → Maze)
+
+Entrena el **fantasma v2** (red recurrente sin canal BFS, DAgger) en vivo, con el mismo código que
+`scripts/train_v2.py` (`ai_phantom/training/dagger_v2.py`, en un hilo aparte):
+
+- **Demostración**: el fantasma, con el modelo más reciente, persigue a la persona en laberintos del tipo
+  que el currículo está usando ahora, con los sprites HD y el autotiling del juego.
+- **Currículo de laberintos** (`ai_phantom/envs/maze/curriculum.py`): ruido → laberintos abiertos con ciclos y salas
+  → laberintos casi perfectos con callejones. Siempre se repasan etapas anteriores.
+- **Estadísticas**: tiempo activo, ronda, etapa, pérdida, acierto frente al maestro BFS, validación en
+  `val_v1` y `val_maze_v1` (conjuntos congelados) y estado del checkpoint.
+- **CONTINUE** parte de `results/checkpoints/v2/ghost_v2_nobfs.pt` y **solo lo sobrescribe si valida mejor**
+  (primero mide el actual como línea base). **RESTART** lo copia a `results/checkpoints/v2/backup/` (no se versiona)
+  y entrena desde cero. Sin checkpoint v2, la primera sesión arranca desde cero.
+- **PAUSE / xN / FINISH**: pausa (no cuenta como tiempo de entrenamiento), velocidad de la demostración y
+  terminar la sesión validando antes de guardar. La validación no cuenta contra el tiempo de la sesión.
+- Una sesión dura 10 minutos de entrenamiento activo (`AI_PHANTOM_TRAIN_MINUTES` la ajusta). Repetirla sigue mejorando.
+
+**Entrenar y jugar usan los mismos laberintos.** `StageSampler` (`ai_phantom/envs/maze/curriculum.py`) es la fuente única:
+el entrenamiento lo recorre de la etapa inicial a la final, y el juego (con el checkpoint v2) usa `sample_game_stage()`,
+es decir, la distribución de la etapa final (≈70 % `maze_hard`, el resto repasa etapas anteriores). El juego lo muestra
+en `MAZE:` del panel INFO. Los checkpoints v1 siguen jugando en ruido.
+
+La percepción parcial y la energía del jugador no se entrenan: son el cerebro con reglas de `ai_phantom/behavior`,
+que decide **a dónde** ir. Esta red aprende **cómo** llegar, por eso el entrenamiento usa la posición real de la meta.
+El pipeline v1 (PPO/BC por fases) sigue disponible por línea de comandos (abajo) pero ya no se usa desde la interfaz.
 
 ## Entrenar
 
@@ -36,6 +63,8 @@ Fantasma v2 (recomendado, ver más abajo):
 
 ```
 python -m scripts.train_v2 --out results/checkpoints/v2/ghost_v2_nobfs.pt --minutes 30
+python -m scripts.train_v2 --out results/checkpoints/v2/ghost_v2_nobfs.pt --init results/checkpoints/v2/ghost_v2_nobfs.pt \
+    --guard --curriculum --curriculum-start 2 --beta-start 0.25 --lr 7e-4 --val-sets val_v1 val_maze_v1   # lo que hace CONTINUE
 ```
 
 Pipeline original (red v1, por fases):

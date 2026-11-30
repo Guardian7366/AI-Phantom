@@ -13,6 +13,7 @@ apply_stage(env.cfg, stage) antes de cada rebuild_walls().
 from __future__ import annotations
 
 from dataclasses import dataclass
+import random
 from typing import Any, Dict, List, Sequence
 
 import numpy as np
@@ -69,3 +70,41 @@ def complexity_score(walls: np.ndarray) -> float:
     """
     s = maze_stats(walls)
     return float(s["corridor_frac"] + 0.05 * s["dead_ends"] - 0.01 * s["open_2x2"])
+
+
+class StageSampler:
+    """
+    Elige la etapa del currículo para cada episodio nuevo.
+
+    La etapa "actual" avanza con el progreso de la sesión (0..1) desde
+    `start`; el 30 % de los episodios repasa una etapa anterior al azar para
+    no olvidar lo ya aprendido (p. ej. el ruido, donde el fantasma ya es casi perfecto).
+
+    El JUEGO usa este mismo muestreo con progreso 1.0 (`sample_game_stage`): los mapas
+    que se juegan son los de la etapa final del entrenamiento más el mismo repaso,
+    así que entrenar y jugar comparten dificultad por construcción.
+    """
+
+    def __init__(self, stages: Sequence[MazeStage] = DEFAULT_MAZE_CURRICULUM, start: int = 0, review: float = 0.3):
+        self.stages = list(stages)
+        self.start = int(max(0, min(start, len(self.stages) - 1)))
+        self.review = float(review)
+
+    def current_index(self, progress: float) -> int:
+        span = len(self.stages) - self.start
+        return self.start + min(span - 1, int(max(0.0, min(1.0, progress)) * span))
+
+    def pick(self, progress: float) -> int:
+        cur = self.current_index(progress)
+        if cur > 0 and random.random() < self.review:
+            return random.randint(0, cur - 1)
+        return cur
+
+
+GAME_PROGRESS = 1.0   # el juego usa la distribución de la etapa final del currículo
+
+
+def sample_game_stage() -> MazeStage:
+    """Etapa de laberinto para una partida del juego (misma mezcla que el final del entrenamiento)."""
+    sp = StageSampler(DEFAULT_MAZE_CURRICULUM, start=0)
+    return sp.stages[sp.pick(GAME_PROGRESS)]

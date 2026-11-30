@@ -2,7 +2,7 @@ import pygame
 import math
 import os
 from utils.start_menu import Button
-from utils.conf import FPS, Config, PHASE_0, PHASE_BC, PHASE_1, FINAL_1
+from utils.conf import FPS, Config, V2_CKPT, PHASE_0, PHASE_BC, PHASE_1, FINAL_1
 
 
 class SelectionMenuScreen:
@@ -20,6 +20,7 @@ class SelectionMenuScreen:
 
         # Check if training data exists for any phase
         self.training_exists = (
+            os.path.exists(V2_CKPT) or
             os.path.exists(PHASE_0) or
             os.path.exists(PHASE_BC) or
             os.path.exists(PHASE_1) or
