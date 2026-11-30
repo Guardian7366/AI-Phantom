@@ -2,7 +2,8 @@ import pygame
 import math
 import os
 from utils.start_menu import Button
-from utils.conf import FPS, Config, V2_CKPT, PHASE_0, PHASE_BC, PHASE_1, FINAL_1
+from utils.checkpoints import pick_game_checkpoint
+from utils.conf import FPS, Config
 
 
 class SelectionMenuScreen:
@@ -19,13 +20,7 @@ class SelectionMenuScreen:
         self.font_text = config.font_text
 
         # Check if training data exists for any phase
-        self.training_exists = (
-            os.path.exists(V2_CKPT) or
-            os.path.exists(PHASE_0) or
-            os.path.exists(PHASE_BC) or
-            os.path.exists(PHASE_1) or
-            os.path.exists(FINAL_1)
-        )
+        self.training_exists = pick_game_checkpoint() is not None
 
         self.running = True
         self.show_stats = False
