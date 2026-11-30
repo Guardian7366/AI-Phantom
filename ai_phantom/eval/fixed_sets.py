@@ -37,6 +37,13 @@ SET_SPECS: Dict[str, Tuple[int, int, int]] = {
     "val_maze_v1": (600, 11_000_000, 12_000_000),
     "test_maze_v1": (2000, 13_000_000, 14_000_000),
     "holdout_maze_v1": (2000, 15_000_000, 16_000_000),
+    # Generalización: laberintos 24x24 (solo redes independientes del tamaño)
+    "holdout_24": (500, 17_000_000, 18_000_000),
+}
+
+# nombre -> (lado de la grilla, min_manhattan). Por defecto 12x12, min_manhattan 6.
+SET_GRID: Dict[str, Tuple[int, int]] = {
+    "holdout_24": (24, 12),
 }
 
 # Generador por set (los que no aparecen usan ruido con WALL_PROB).
@@ -64,9 +71,10 @@ class FixedSet:
 def _generation_cfg(name: str | None = None) -> MazeConfig:
     # Misma geometría que el entrenamiento de fase 1 (solo importan paredes/inicio/meta).
     gen = SET_GENERATORS.get(str(name), {})
+    size, mh = SET_GRID.get(str(name), (12, 6))
     return MazeConfig(
-        height=12, width=12, use_walls=True, wall_prob=WALL_PROB,
-        max_steps=256, min_manhattan=6, **gen,
+        height=size, width=size, use_walls=True, wall_prob=WALL_PROB,
+        max_steps=256, min_manhattan=mh, **gen,
     )
 
 
@@ -74,6 +82,7 @@ def build_fixed_set(name: str, path: str | None = None) -> FixedSet:
     n, walls_seed_base, reset_seed_base = SET_SPECS[name]
     env = MazeEnv(_generation_cfg(name), seed=0)
     h, w = env.cfg.height, env.cfg.width
+    mh = int(env.cfg.min_manhattan)
 
     walls = np.zeros((n, h, w), dtype=bool)
     agents = np.zeros((n, 2), dtype=np.int32)
@@ -93,7 +102,7 @@ def build_fixed_set(name: str, path: str | None = None) -> FixedSet:
     meta = json.dumps({
         "name": name, "n": n, "walls_seed_base": walls_seed_base,
         "reset_seed_base": reset_seed_base, "wall_prob": WALL_PROB,
-        "min_manhattan": 6, "height": h, "width": w,
+        "min_manhattan": mh, "height": h, "width": w,
         **({"generator": SET_GENERATORS[name]} if name in SET_GENERATORS else {}),
     })
     np.savez_compressed(path, walls=walls, agents=agents, goals=goals, meta=np.array(meta))

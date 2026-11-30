@@ -10,7 +10,8 @@ import pygame
 import numpy as np
 import torch
 
-from ai_phantom.agents.ppo import CnnActorCritic, Policy
+from ai_phantom.agents.ppo import Policy
+from ai_phantom.agents.ppo.factory import arch_from_extra, build_model
 from ai_phantom.core import load_checkpoint, select_device
 from ai_phantom.envs.maze.maze_env import MazeConfig, MazeEnv
 from ai_phantom.envs.maze.maze_utils import bfs_distance_map  # BFS SOLO para reachability/distancia (NO control)
@@ -36,6 +37,9 @@ class MazeGameScreen:
     Nota importante:
     - BFS se usa SOLO en placement para validar alcanzable/distancia.
       En running NO se llama BFS (contador BFS(running) debe ser 0).
+    - Modelo v2 (results/checkpoints/v2/ghost_v2_nobfs.pt): la red NO recibe el
+      canal de distancia BFS; planifica sola con su red convolucional recurrente.
+      Los checkpoints v1 sí lo reciben como entrada (include_dist_channel=True).
     """
 
     # ----------------------
@@ -125,6 +129,8 @@ class MazeGameScreen:
     # ----------------------
     def _pick_checkpoint(self) -> Optional[str]:
         cand = [
+            # v2: red convolucional recurrente SIN canal BFS (puntos 2 y 3)
+            "results/checkpoints/v2/ghost_v2_nobfs.pt",
             "results/checkpoints/final_phase1.pt",
             "results/checkpoints/best_phase1.pt",
             "results/checkpoints/best_phase0.pt",
@@ -160,13 +166,25 @@ class MazeGameScreen:
             "loop_terminate_hits": 999999,
         }
 
+        # Leer primero el checkpoint: su env_cfg define los canales (p.ej. v2 sin canal BFS)
+        payload = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        extra_pre = payload.get("extra", {}) or {}
+        ck_cfg = extra_pre.get("env_cfg", None)
+        if isinstance(ck_cfg, dict):
+            fields = MazeConfig.__dataclass_fields__.keys()
+            base_env_cfg.update({k: v for k, v in ck_cfg.items() if k in fields})
+        base_env_cfg["terminate_on_loop"] = False
+        base_env_cfg["loop_terminate_hits"] = 999999
+
         # Env temporal para inferir obs_shape
         tmp_cfg = MazeConfig(**base_env_cfg)
         tmp_env = MazeEnv(tmp_cfg, seed=0)
         obs0, _ = tmp_env.reset(seed=0, phase=1)
         obs_shape = tuple(obs0.shape)
 
-        model = CnnActorCritic(obs_shape=obs_shape, num_actions=4)
+        arch, arch_cfg = arch_from_extra(extra_pre)
+        model = build_model(arch, obs_shape, **arch_cfg)
+        self.model_arch = arch
 
         extra = load_checkpoint(
             path=ckpt_path,
@@ -180,7 +198,8 @@ class MazeGameScreen:
 
         env_cfg_from_ckpt = extra.get("env_cfg", None)
         if isinstance(env_cfg_from_ckpt, dict):
-            base_env_cfg.update(env_cfg_from_ckpt)
+            fields = MazeConfig.__dataclass_fields__.keys()
+            base_env_cfg.update({k: v for k, v in env_cfg_from_ckpt.items() if k in fields})
 
         cur_wp = extra.get("cur_wall_prob", None)
         if cur_wp is not None:
@@ -201,7 +220,7 @@ class MazeGameScreen:
         base_env_cfg["include_goal"] = True
         base_env_cfg.setdefault("include_visited", True)
         base_env_cfg.setdefault("include_step_channel", True)
-        base_env_cfg.setdefault("include_dist_channel", True)
+        base_env_cfg.setdefault("include_dist_channel", True)  # checkpoints viejos (v1) sí lo usan
 
         # 👇 forzado en UI (aunque ckpt diga lo contrario)
         base_env_cfg["terminate_on_loop"] = False

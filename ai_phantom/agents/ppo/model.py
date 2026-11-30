@@ -66,10 +66,8 @@ class CnnActorCritic(nn.Module):
         logits: (B, A)
         value: (B,)  (squeeze)
         """
-        if not torch.isfinite(obs).all():
-            obs = torch.nan_to_num(obs, nan=0.0, posinf=0.0, neginf=0.0)
-
-        obs = obs.to(dtype=torch.float32).contiguous()
+        # Sin `if tensor.all()`: eso obligaba a esperar a la GPU en cada forward.
+        obs = torch.nan_to_num(obs.to(dtype=torch.float32), nan=0.0, posinf=0.0, neginf=0.0).contiguous()
 
         x = self.backbone(obs)
         x = self.mlp(x)

@@ -50,3 +50,22 @@ Parada automática de `train_phase1`: VAL ≥ 0.985 → se corre `test_v1`; se d
 límite inferior de Wilson 95% ≥ 0.98. Cada corrida guarda sus métricas en `results/runs/phase1_<fecha>/`
 (`val_fixed`, `test_stop`, con causas de fallo). `AI_PHANTOM_TOTAL_UPDATES` y `AI_PHANTOM_RUN_NAME` permiten
 ajustar la corrida.
+
+## Fantasma v2: red convolucional recurrente sin canal BFS (puntos 2 y 3)
+
+- `ai_phantom/agents/ppo/recurrent_model.py`: red totalmente convolucional (~30 mil parámetros, antes 1.2 M).
+  Un bloque 3×3 con compuerta se repite K veces con los mismos pesos (entrena con K∈[20,32], juega con K=40
+  y más vueltas en grillas grandes). Funciona en cualquier tamaño de grilla.
+- **No recibe el canal de distancia BFS**: planifica sola. El entorno sigue calculando la distancia solo para
+  etiquetar/recompensar durante el entrenamiento.
+- `scripts/train_v2.py`: DAgger (la red maneja y el BFS etiqueta cada estado, incluso después de un error),
+  etiquetas suaves, 8 simetrías de la grilla y valor auxiliar. `--dist-channel` entrena la variante con canal BFS.
+- `ai_phantom/agents/ppo/factory.py`: los checkpoints guardan `arch`/`arch_cfg`; el juego y `eval_fixed`
+  construyen la red correcta. El juego usa `results/checkpoints/v2/ghost_v2_nobfs.pt` si existe.
+
+```
+python -m scripts.train_v2 --out results/checkpoints/v2/ghost_v2_nobfs.pt --minutes 30
+python -m scripts.eval_fixed --ckpt results/checkpoints/v2/ghost_v2_nobfs.pt
+```
+
+`holdout_24` (500 laberintos 24×24) mide generalización a grillas más grandes; la red v1 no puede correrlo.

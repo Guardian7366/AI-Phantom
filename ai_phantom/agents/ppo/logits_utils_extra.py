@@ -37,18 +37,13 @@ def fix_all_neginf_rows(
     any_finite = torch.isfinite(logits).any(dim=-1)
     bad = all_neginf | (~any_finite)
 
-    # En CUDA, usar `.item()` es claro y evita ambigüedad del `if tensor:`
-    if bad.any().item():
-        out = logits.clone()
-        out[bad] = float("-inf")
+    fa = int(fallback_action)
+    if fa < 0:
+        fa = 0
+    if fa >= logits.size(-1):
+        fa = logits.size(-1) - 1
 
-        fa = int(fallback_action)
-        if fa < 0:
-            fa = 0
-        if fa >= out.size(-1):
-            fa = out.size(-1) - 1
-
-        out[bad, fa] = float(fill)
-        return out
-
-    return logits
+    # Sin `.item()`: se reemplazan las filas malas con torch.where (no sincroniza).
+    rescue = torch.full_like(logits, float("-inf"))
+    rescue[:, fa] = float(fill)
+    return torch.where(bad.unsqueeze(-1), rescue, logits)
