@@ -191,7 +191,6 @@ class SettingsPanel:
 
         # ================= COLUMNS =================
         left_margin = panel_x + 20
-        right_margin = panel.right - 60
 
         # Horizontal starting point for the bars
         bar_center_x = panel_x + panel_width * 0.65

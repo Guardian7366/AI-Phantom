@@ -50,9 +50,7 @@ class SelectionMenuScreen:
 
         image_names = [
             "mazeCardBackTrain.png",
-            "archeryCardBackTrain.png",
             "mazeCardBackHuman.png",
-            "archeryCardBackHuman.png"
         ]
 
         self.card_images_original = []
@@ -163,22 +161,21 @@ class SelectionMenuScreen:
 
         self.cards = []
 
-        titles = ["Maze", "Coming Soon", "Maze Game", "Coming Soon"]
+        titles = ["Maze", "Maze Game"]
 
-        for row in range(2):
-            for col in range(2):
-                x = start_x + col * (card_width + 30)
-                y = start_y + row * (card_height + 30)
+        # Una sola fila con las dos tarjetas, centrada verticalmente en la cuadrícula
+        y = start_y + (grid_height - card_height) // 2
 
-                rect = pygame.Rect(x, y, card_width, card_height)
-                index = row * 2 + col
+        for col, title in enumerate(titles):
+            x = start_x + col * (card_width + 30)
+            rect = pygame.Rect(x, y, card_width, card_height)
 
-                self.cards.append({
-                    "rect": rect,
-                    "title": titles[index],
-                    "scale": 1.0,
-                    "image": self.card_images_original[index]
-                })
+            self.cards.append({
+                "rect": rect,
+                "title": title,
+                "scale": 1.0,
+                "image": self.card_images_original[col]
+            })
 
     def draw_cards(self, mouse_pos):
         for card in self.cards:

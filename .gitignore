@@ -1,9 +1,16 @@
-# Entorno virtual
-venv311/
+# Entornos virtuales
+venv*/
+.venv/
 
 # Python
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
 
-# VSCode
+# Editores
 .vscode/
+tempCodeRunnerFile.py
+
+# Resultados regenerables: las métricas de cada corrida no se versionan
+results/runs/
