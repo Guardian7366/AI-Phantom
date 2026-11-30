@@ -28,11 +28,6 @@ def mask_invalid_actions(
     with torch.no_grad():
         agent_sum = agent.flatten(1).sum(dim=1)   # [B]
         good = agent_sum > 0.5                    # [B]
-        if not good.any().item():
-            valid = torch.zeros((B, 4), device=obs.device, dtype=torch.bool)
-            valid[:, fa] = True
-            return logits.masked_fill(~valid, float("-inf"))
-        agent = torch.where(good.view(B, 1, 1), agent, torch.zeros_like(agent))
 
         flat_idx = agent.flatten(1).argmax(dim=1)  # [B]
         ar = (flat_idx // W).to(torch.long)
@@ -50,19 +45,14 @@ def mask_invalid_actions(
         is_wall = walls[b_idx, nr_clamped, nc_clamped] > 0.5                  # [B,4]
         valid = inb & (~is_wall)                                              # [B,4]
 
-        # ✅ si una fila es "bad" (agent channel corrupto), no la mask (dejamos logits intactos)
+        # ✅ fila "bad" (canal agent corrupto): no se enmascara (logits intactos)
         valid = torch.where(good.unsqueeze(1), valid, torch.ones_like(valid))
 
-        # ✅ Si una fila "good" queda sin válidas, habilita SOLO 1 acción (fallback determinista)
-        any_valid = valid.any(dim=1)  # [B]
-        bad_good = good & (~any_valid)
+        # ✅ fila "good" sin acciones válidas: habilita SOLO la acción fallback
+        no_valid = ~valid.any(dim=1, keepdim=True)                            # [B,1]
+        only_fa = torch.zeros_like(valid)
+        only_fa[:, fa] = True
+        valid = torch.where(no_valid, only_fa, valid)
 
-        if bad_good.any().item():
-            valid = valid.clone()
-            valid[bad_good] = False
-            valid[bad_good, fa] = True
-
-    valid = valid.to(torch.bool)
-    if bool(valid.all().item()):
-        return logits
+    # Sin `.item()` ni ramas por datos: no obliga a esperar a la GPU.
     return logits.masked_fill(~valid, float("-inf"))

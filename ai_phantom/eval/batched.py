@@ -51,6 +51,8 @@ def evaluate_cases(
     max_cases: Optional[int] = None,
 ) -> Dict[str, Any]:
     cfg = eval_env_config(base_cfg, mode)
+    # La grilla la define el conjunto (p.ej. holdout_24), no el checkpoint
+    cfg.height, cfg.width = int(fixed.walls.shape[1]), int(fixed.walls.shape[2])
     was_training = model.training
     model.eval()
     device = next(model.parameters()).device

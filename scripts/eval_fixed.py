@@ -15,7 +15,7 @@ import time
 
 import torch
 
-from ai_phantom.agents.ppo import CnnActorCritic
+from ai_phantom.agents.ppo.factory import arch_from_extra, build_model, is_size_agnostic
 from ai_phantom.core import load_checkpoint
 from ai_phantom.envs.maze import MazeConfig, MazeEnv
 from ai_phantom.eval import SET_SPECS, evaluate_cases, load_or_build_set
@@ -33,7 +33,7 @@ def default_env_cfg() -> MazeConfig:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default="results/checkpoints/best_phase1.pt")
-    ap.add_argument("--sets", nargs="+", default=["val_v1", "test_v1", "holdout_v1"])
+    ap.add_argument("--sets", nargs="+", default=["val_v1", "test_v1", "holdout_v1", "test_maze_v1", "holdout_maze_v1", "holdout_24"])
     ap.add_argument("--modes", nargs="+", default=["game", "strict"])
     ap.add_argument("--out", default="results/eval_reports")
     ap.add_argument("--batch", type=int, default=250)
@@ -49,15 +49,20 @@ def main() -> None:
         cfg = MazeConfig(**{**cfg.__dict__, **{k: v for k, v in ck_cfg.items() if k in fields}})
 
     obs0, _ = MazeEnv(cfg, seed=0).reset(seed=0, phase=1)
-    model = CnnActorCritic(obs_shape=tuple(obs0.shape), num_actions=4)
+    arch, arch_cfg = arch_from_extra(extra)
+    model = build_model(arch, tuple(obs0.shape), **arch_cfg)
     load_checkpoint(args.ckpt, model=model, optimizer=None, map_location="cpu", restore_rng=False)
     model.eval()
+    print(f"arch={arch} params={sum(p.numel() for p in model.parameters())} dist_channel={cfg.include_dist_channel}")
 
     report = {"ckpt": args.ckpt, "results": []}
     for name in args.sets:
         if name not in SET_SPECS:
             raise SystemExit(f"set desconocido: {name}")
         fs = load_or_build_set(name)
+        if fs.walls.shape[1:] != (cfg.height, cfg.width) and not is_size_agnostic(model):
+            print(f"[{name:10s}] omitido: {arch} solo funciona en {cfg.height}x{cfg.width}")
+            continue
         for mode in args.modes:
             t0 = time.time()
             r = evaluate_cases(model, fs, cfg, mode=mode, batch=args.batch)

@@ -72,18 +72,6 @@ class Policy:
         logits = sanitize_logits_keep_neginf(logits, nan_repl=float(self.nan_repl))
         logits = fix_all_neginf_rows(logits, fill=0.0, fallback_action=int(self.fallback_action))
         
-        row_has_finite = torch.isfinite(logits).any(dim=-1)  # [B]
-        if (not bool(row_has_finite.all().item())):
-            # Si llegara a pasar (muy raro), reparamos filas malas de forma local
-            logits = fix_all_neginf_rows(
-                logits, fill=0.0, fallback_action=int(self.fallback_action)
-            )
-
-        # ✅ Blindaje extremo: si algo raro dejó logits no finitos, fuerza fallback
-        if torch.isnan(logits).any() or torch.isposinf(logits).any():
-            logits = sanitize_logits_keep_neginf(logits, nan_repl=float(self.nan_repl))
-            logits = fix_all_neginf_rows(logits, fill=0.0, fallback_action=int(self.fallback_action))
-            
         # Construye distribución EXACTAMENTE como trainer (más estable que probs=exp(log_softmax))
         dist = Categorical(logits=logits)
 
@@ -92,26 +80,14 @@ class Policy:
             maxlog = logits.max(dim=-1, keepdim=True).values
             is_best = logits >= (maxlog - self.tie_eps)
 
-            actions = []
-            for b in range(logits.size(0)):
-                best_idx = torch.nonzero(is_best[b], as_tuple=False).squeeze(-1)
-                best_idx_cpu = best_idx.detach().to("cpu")
-
-                if best_idx.numel() == 1:
-                    a = int(best_idx_cpu.item())
-                else:
-                    if self._gen is None:
-                        # fallback determinista si no hay generador: argmax
-                        a = int(torch.argmax(logits[b]).item())
-                    else:
-                        # tie-break reproducible en CPU
-                        w = torch.ones((best_idx.numel(),), dtype=torch.float32)  # CPU
-                        j = int(torch.multinomial(w, 1, generator=self._gen).item())
-                        a = int(best_idx[j].item())
-
-                actions.append(a)
-
-            action = torch.tensor(actions, device=obs.device, dtype=torch.long)
+            # Vectorizado (antes: bucle por fila con .item()). Empates -> elección
+            # uniforme reproducible con el generador; sin generador -> argmax.
+            if self._gen is None:
+                action = torch.argmax(logits, dim=-1)
+            else:
+                noise = torch.rand(is_best.shape, generator=self._gen).to(logits.device)
+                score = torch.where(is_best, noise, torch.full_like(noise, -1.0))
+                action = torch.argmax(score, dim=-1)
         else:
             # Modo estocástico: sample directo de Categorical(logits)
             action = dist.sample()
