@@ -26,8 +26,9 @@ python main.py
 ```
 
 En el menú elige **Maze** para entrenar desde la interfaz (ver «Pantalla TRAINING») o **Maze Game** para jugar contra el fantasma.
-El juego busca el checkpoint en este orden (ver `utils/maze_game.py`): v2 (`results/checkpoints/v2/ghost_v2_nobfs.pt`),
-luego `final_phase1.pt`, `best_phase1.pt` y `best_phase0.pt`. Sin ningún checkpoint, **Maze Game** aparece bloqueado.
+El juego elige el checkpoint (ver `utils/checkpoints.py`): el mejor v2 disponible por su validación guardada
+(`results/checkpoints/v2/ghost_v2_nobfs.pt` o un respaldo de RESTART en `results/checkpoints/v2/backup/`; a igualdad gana el principal) y,
+solo si no hay ningún v2 legible, `final_phase1.pt`, `best_phase1.pt` y `best_phase0.pt` (v1, laberintos de ruido). Sin ningún checkpoint, **Maze Game** aparece bloqueado.
 Los checkpoints guardan su arquitectura, así que el juego construye la red correcta.
 
 ## Pantalla TRAINING (menú → Maze)

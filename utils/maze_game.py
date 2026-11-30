@@ -22,6 +22,7 @@ from ai_phantom.envs.maze.curriculum import apply_stage, sample_game_stage
 from ai_phantom.envs.maze.maze_env import MazeConfig, MazeEnv
 from ai_phantom.envs.maze.maze_utils import bfs_distance_map  # BFS SOLO para reachability/distancia (NO control)
 from utils.start_menu import Icon_Button, SettingsPanel
+from utils.checkpoints import pick_game_checkpoint
 from utils.conf import WINDOW_WIDTH, FPS, Config
 from utils.maze_visuals import MazeVisuals
 
@@ -159,17 +160,9 @@ class MazeGameScreen:
     # CHECKPOINT PICK
     # ----------------------
     def _pick_checkpoint(self) -> Optional[str]:
-        cand = [
-            # v2: red convolucional recurrente SIN canal BFS (puntos 2 y 3)
-            "results/checkpoints/v2/ghost_v2_nobfs.pt",
-            "results/checkpoints/final_phase1.pt",
-            "results/checkpoints/best_phase1.pt",
-            "results/checkpoints/best_phase0.pt",
-        ]
-        for p in cand:
-            if os.path.exists(p):
-                return p
-        return None
+        # Mejor v2 disponible (principal o respaldo de RESTART); si no hay, los del pipeline v1.
+        # Ver utils/checkpoints.py.
+        return pick_game_checkpoint()
 
     # ----------------------
     # LOAD MODEL + ADAPT ENV

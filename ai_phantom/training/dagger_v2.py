@@ -409,9 +409,10 @@ class DaggerTrainer:
             self._set(baseline_mean=sr_mean, best_mean=sr_mean, best_stretch=st_mean, val=per_set,
                       val_mean=sr_mean, val_stretch=st_mean)
             self._say(f"   BASE " + " ".join(f"{k}={v:.4f}" for k, v in per_set.items()) + f" mean={sr_mean:.4f}")
-            # la línea base no cuenta como tiempo de entrenamiento
-            self._t0 = time.time()
-            self._paused_total = 0.0
+
+        # ni la preparación ni la línea base cuentan como tiempo de entrenamiento
+        self._t0 = time.time()
+        self._paused_total = 0.0
 
         rnd = 0
         total_updates = 0
