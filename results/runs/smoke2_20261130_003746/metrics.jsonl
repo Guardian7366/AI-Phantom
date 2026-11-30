@@ -1,0 +1,4 @@
+{"kind": "round", "round": 1, "updates": 5, "beta": 0.3, "lr": 0.0019999189341939603, "replay": 128, "pi_loss": 0.5116315662860871, "train_acc": 0.92578125, "minutes": 0.04978838761647542}
+{"kind": "round", "round": 2, "updates": 10, "beta": 0.2625, "lr": 0.0019870736341408945, "replay": 256, "pi_loss": 0.4823024749755859, "train_acc": 0.8703125, "minutes": 0.09046887159347534}
+{"kind": "val_fixed", "set": "val_v1", "round": 2, "updates": 10, "sr_game": 0.9933333333333333, "ci_low": 0.9829850183926548, "sr_strict": 0.965, "path_stretch": 1.0587641644698278, "cause_timeout": 4}
+{"kind": "val_fixed", "set": "val_maze_v1", "round": 2, "updates": 10, "sr_game": 0.5383333333333333, "ci_low": 0.49832522530486956, "sr_strict": 0.41333333333333333, "path_stretch": 1.4450033407182, "cause_timeout": 277}

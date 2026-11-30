@@ -69,3 +69,10 @@ python -m scripts.eval_fixed --ckpt results/checkpoints/v2/ghost_v2_nobfs.pt
 ```
 
 `holdout_24` (500 laberintos 24×24) mide generalización a grillas más grandes; la red v1 no puede correrlo.
+
+### v2 entrenado con laberintos procedurales
+
+`scripts/train_v2.py --maze-frac 0.4 0.6 --val-sets val_v1 val_maze_v1 --init <ckpt>` mezcla laberintos del punto 4
+(backtracker/prim/wilson, ciclos y salitas) con el ruido original, y elige el BEST por el promedio en ambos sets.
+`results/checkpoints/v2/ghost_v2_nobfs.pt` (el que carga el juego) es esta versión; la anterior, entrenada solo con
+ruido, queda en `ghost_v2_nobfs_noise.pt`.
