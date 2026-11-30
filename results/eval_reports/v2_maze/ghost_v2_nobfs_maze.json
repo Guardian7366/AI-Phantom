@@ -1,0 +1,176 @@
+{
+  "ckpt": "results/checkpoints/v2/ghost_v2_nobfs_maze.pt",
+  "results": [
+    {
+      "set": "holdout_v1",
+      "mode": "game",
+      "n": 2000,
+      "successes": 2000,
+      "sr": 1.0,
+      "ci_low": 0.9980828823994873,
+      "ci_high": 1.0,
+      "avg_steps_success": 10.755,
+      "path_stretch": 1.0017282540988424,
+      "causes": {
+        "reached": 2000,
+        "timeout": 0,
+        "loop": 0,
+        "other": 0
+      },
+      "fail_idx": []
+    },
+    {
+      "set": "holdout_v1",
+      "mode": "strict",
+      "n": 2000,
+      "successes": 1999,
+      "sr": 0.9995,
+      "ci_low": 0.9971730649772383,
+      "ci_high": 0.9999117345398496,
+      "avg_steps_success": 10.753876938469235,
+      "path_stretch": 1.001506785269255,
+      "causes": {
+        "reached": 1999,
+        "timeout": 0,
+        "loop": 1,
+        "other": 0
+      },
+      "fail_idx": [
+        1073
+      ]
+    },
+    {
+      "set": "holdout_maze_v1",
+      "mode": "game",
+      "n": 2000,
+      "successes": 1998,
+      "sr": 0.999,
+      "ci_low": 0.9963609898107715,
+      "ci_high": 0.9997257268239166,
+      "avg_steps_success": 16.47997997997998,
+      "path_stretch": 1.0012883987607009,
+      "causes": {
+        "reached": 1998,
+        "timeout": 2,
+        "loop": 0,
+        "other": 0
+      },
+      "fail_idx": [
+        669,
+        1918
+      ]
+    },
+    {
+      "set": "holdout_maze_v1",
+      "mode": "strict",
+      "n": 2000,
+      "successes": 1995,
+      "sr": 0.9975,
+      "ci_low": 0.9941607609565954,
+      "ci_high": 0.9989317070308943,
+      "avg_steps_success": 16.437593984962405,
+      "path_stretch": 1.0011152954259017,
+      "causes": {
+        "reached": 1995,
+        "timeout": 0,
+        "loop": 5,
+        "other": 0
+      },
+      "fail_idx": [
+        669,
+        938,
+        1218,
+        1443,
+        1918
+      ]
+    },
+    {
+      "set": "test_maze_v1",
+      "mode": "game",
+      "n": 2000,
+      "successes": 2000,
+      "sr": 1.0,
+      "ci_low": 0.9980828823994873,
+      "ci_high": 1.0,
+      "avg_steps_success": 16.692,
+      "path_stretch": 1.0039756305451448,
+      "causes": {
+        "reached": 2000,
+        "timeout": 0,
+        "loop": 0,
+        "other": 0
+      },
+      "fail_idx": []
+    },
+    {
+      "set": "test_maze_v1",
+      "mode": "strict",
+      "n": 2000,
+      "successes": 1993,
+      "sr": 0.9965,
+      "ci_low": 0.992792712268253,
+      "ci_high": 0.9983035899544378,
+      "avg_steps_success": 16.46512794781736,
+      "path_stretch": 1.000709957705407,
+      "causes": {
+        "reached": 1993,
+        "timeout": 0,
+        "loop": 7,
+        "other": 0
+      },
+      "fail_idx": [
+        519,
+        727,
+        930,
+        1449,
+        1457,
+        1526,
+        1688
+      ]
+    },
+    {
+      "set": "holdout_24",
+      "mode": "game",
+      "n": 500,
+      "successes": 499,
+      "sr": 0.998,
+      "ci_low": 0.9887590072528046,
+      "ci_high": 0.9996468726904154,
+      "avg_steps_success": 21.008016032064127,
+      "path_stretch": 1.0107196767833686,
+      "causes": {
+        "reached": 499,
+        "timeout": 1,
+        "loop": 0,
+        "other": 0
+      },
+      "fail_idx": [
+        104
+      ]
+    },
+    {
+      "set": "holdout_24",
+      "mode": "strict",
+      "n": 500,
+      "successes": 495,
+      "sr": 0.99,
+      "ci_low": 0.976806564621235,
+      "ci_high": 0.9957213092184797,
+      "avg_steps_success": 20.723232323232324,
+      "path_stretch": 1.0037235066846828,
+      "causes": {
+        "reached": 495,
+        "timeout": 0,
+        "loop": 5,
+        "other": 0
+      },
+      "fail_idx": [
+        31,
+        104,
+        205,
+        462,
+        463
+      ]
+    }
+  ]
+}

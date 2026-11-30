@@ -124,3 +124,10 @@ se publica en un PR aparte.
 | `utils/`, `main.py` | interfaz pygame (menús, juego, entrenamiento) |
 | `assets/` | sprites, fuentes, sonidos |
 | `results/` | `checkpoints/` (LFS), `eval_sets/`, `eval_reports/` (versionados); `runs/` (no versionado) |
+
+### v2 entrenado con laberintos procedurales
+
+`scripts/train_v2.py --maze-frac 0.4 0.6 --val-sets val_v1 val_maze_v1 --init <ckpt>` mezcla laberintos del punto 4
+(backtracker/prim/wilson, ciclos y salitas) con el ruido original, y elige el BEST por el promedio en ambos sets.
+`results/checkpoints/v2/ghost_v2_nobfs.pt` (el que carga el juego) es esta versión; la anterior, entrenada solo con
+ruido, queda en `ghost_v2_nobfs_noise.pt`.
