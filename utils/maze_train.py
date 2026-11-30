@@ -136,6 +136,7 @@ class MazeTrainingScreen:
         self._status_tick = 0
         self.playing = False        # False = en pausa o aún sin empezar
         self.started = False
+        self._launch_pending = False
         self.finishing = False      # el jugador pidió FINISH: se está validando
         self.ended = False
         self.speed_index = 0
@@ -164,24 +165,30 @@ class MazeTrainingScreen:
     # SESSION
     # ----------------------
     def start_training(self) -> None:
-        global _PREV_THREAD
         self.start_popup_rect = None
+        self.started = True
+        self.playing = True
+        self._launch_pending = True
+        self._try_launch()
+
+    def _try_launch(self) -> None:
+        """
+        Crea el entrenador y su hilo. Si una sesión anterior todavía termina de validar, espera:
+        la configuración se arma DESPUÉS, para ver el checkpoint que esa sesión haya guardado
+        (continuar desde él, con guard) y no pisarlo.
+        """
+        global _PREV_THREAD
+        if not self._launch_pending:
+            return
+        if _PREV_THREAD is not None and _PREV_THREAD.is_alive():
+            return
+        self._launch_pending = False
         self.continuing = os.path.exists(V2_CKPT)
         self.trainer = DaggerTrainer(build_trainer_config(**self.trainer_overrides))
         self.showcase = TrainingShowcase(self.trainer, self.visuals)
-        prev = _PREV_THREAD
-
-        def worker():
-            # si una sesión anterior todavía termina de validar, esperarla: no pisar el mismo checkpoint
-            if prev is not None and prev.is_alive():
-                prev.join()
-            self.trainer.run()
-
-        self.thread = threading.Thread(target=worker, name="ghost-trainer", daemon=True)
+        self.thread = threading.Thread(target=self.trainer.run, name="ghost-trainer", daemon=True)
         _PREV_THREAD = self.thread
         self.thread.start()
-        self.started = True
-        self.playing = True
 
     def _stop_trainer(self, final_eval: bool) -> None:
         if self.trainer is not None and self.thread is not None and self.thread.is_alive():
@@ -298,6 +305,8 @@ class MazeTrainingScreen:
         st = self.status
         if not self.started:
             return "GHOST V2: RECURRENT NET + DAGGER  |  PROCEDURAL MAZE CURRICULUM"
+        if self._launch_pending:
+            return "WAITING FOR THE PREVIOUS SESSION TO FINISH VALIDATING..."
         if self.trainer is not None and self.trainer.paused and not st.finished:
             return "PAUSED  |  PRESS PLAY TO RESUME"
         if self.finishing and not st.finished:
@@ -566,6 +575,7 @@ class MazeTrainingScreen:
         while self.running:
             self.clock.tick(FPS)
             self._recalc_layout()
+            self._try_launch()
             self._poll_status()
 
             if self.started and self.playing and self.showcase is not None and not self.ended:

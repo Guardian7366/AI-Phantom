@@ -72,7 +72,10 @@ def main() -> None:
         replay=a.replay, seed=a.seed, maze_frac=tuple(a.maze_frac), curriculum=a.curriculum,
         curriculum_start=a.curriculum_start, val_sets=tuple(a.val_sets), guard=a.guard,
     )
-    DaggerTrainer(cfg).run()
+    status = DaggerTrainer(cfg).run()
+    if status.phase == "error":
+        # run() captura la excepción para la interfaz; aquí hay que fallar con código distinto de cero
+        raise SystemExit(f"Entrenamiento fallido: {status.error}")
 
 
 if __name__ == "__main__":

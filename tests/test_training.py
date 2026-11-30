@@ -114,7 +114,11 @@ def test_training_screen_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(mt.MazeTrainingScreen, "trainer_overrides", dict(minutes=0.05, **TINY))
 
     screen = mt.MazeTrainingScreen(Config(), show_start_popup=False)
-    assert screen.started and screen.trainer.cfg.curriculum and screen.trainer.cfg.init is None
+    assert screen.started
+    while screen.trainer is None:   # espera si un hilo de una prueba anterior aún termina
+        screen._try_launch()
+        pygame.time.wait(20)
+    assert screen.trainer.cfg.curriculum and screen.trainer.cfg.init is None
 
     # Unos cuadros a mano: dibuja la demostración, las estadísticas y los botones
     deadline = pygame.time.get_ticks() + 90_000
@@ -153,8 +157,53 @@ def test_training_screen_reports_errors(tmp_path, monkeypatch):
     screen = mt.MazeTrainingScreen(Config(), show_start_popup=False)
     deadline = pygame.time.get_ticks() + 30_000
     while not screen.ended and pygame.time.get_ticks() < deadline:
+        screen._try_launch()
         screen._poll_status()
         pygame.time.wait(20)
     assert screen.ended and screen.status.phase == "error" and "v2" in (screen.status.error or "")
     screen._draw_popup_end()
     assert bad.exists()   # no se tocó
+
+
+def test_new_session_waits_for_previous_worker_and_sees_its_checkpoint(tmp_path, monkeypatch):
+    """Si la sesión anterior sigue validando, la nueva arma su config después y continúa desde su checkpoint."""
+    import threading
+    import pygame
+    pygame.init()
+    import utils.maze_train as mt
+    from utils.conf import Config
+
+    ckpt = str(tmp_path / "ghost.pt")
+    monkeypatch.setattr(mt, "V2_CKPT", ckpt)
+    monkeypatch.setattr(mt.MazeTrainingScreen, "trainer_overrides", dict(minutes=0.02, **TINY))
+    release = threading.Event()
+
+    def prev_worker():          # sesión anterior: guarda su checkpoint al terminar de validar
+        release.wait(10)
+        DaggerTrainer(DaggerConfig(out=ckpt, minutes=0.02, **TINY)).run()
+
+    prev = threading.Thread(target=prev_worker, daemon=True)
+    prev.start()
+    monkeypatch.setattr(mt, "_PREV_THREAD", prev)
+
+    screen = mt.MazeTrainingScreen(Config(), show_start_popup=False)
+    assert screen.started and screen.trainer is None and screen._launch_pending
+    assert "WAITING" in screen._banner_message()
+    assert not os.path.exists(ckpt)
+    release.set()
+    prev.join(timeout=60)
+    screen._try_launch()
+    assert screen.trainer is not None and not screen._launch_pending
+    assert screen.trainer.cfg.init == ckpt and screen.trainer.cfg.guard   # continúa, no desde cero
+    screen._stop_trainer(final_eval=False)
+    screen.thread.join(timeout=60)
+
+
+def test_cli_exits_nonzero_when_training_fails(tmp_path, monkeypatch):
+    import sys
+    from scripts import train_v2
+    monkeypatch.setattr(sys, "argv", ["train_v2", "--out", str(tmp_path / "o.pt"), "--init", str(tmp_path / "falta.pt"),
+                                      "--minutes", "0.01"])
+    with pytest.raises(SystemExit) as e:
+        train_v2.main()
+    assert "fallido" in str(e.value)
