@@ -16,6 +16,7 @@ from ai_phantom.envs.maze.maze_env import MazeConfig, MazeEnv
 from ai_phantom.envs.maze.maze_utils import bfs_distance_map  # BFS SOLO para reachability/distancia (NO control)
 from utils.start_menu import Icon_Button, SettingsPanel
 from utils.conf import WINDOW_WIDTH, FPS, Config
+from utils.maze_visuals import MazeVisuals
 
 
 Pos = Tuple[int, int]
@@ -89,21 +90,10 @@ class MazeGameScreen:
         # ---- UI / botones ----
         self._create_buttons()
 
-        # Sprites (respetando assets existentes)
-        self.ghost_img = {
-            0: pygame.image.load("assets/sprites/phantom/PhantomBack.png").convert_alpha(),
-            1: pygame.image.load("assets/sprites/phantom/PhantomFront.png").convert_alpha(),
-            2: pygame.image.load("assets/sprites/phantom/PhantomLeft.png").convert_alpha(),
-            3: pygame.image.load("assets/sprites/phantom/PhantomRight.png").convert_alpha(),
-            "idle": pygame.image.load("assets/sprites/phantom/PhantomIdle.png").convert_alpha(),
-        }
-        self.floor_img = pygame.image.load("assets/sprites/misc/FloorMaze.png").convert()
-        self.wall_img = pygame.image.load("assets/sprites/misc/Wall.png").convert()
-        self.player_img = pygame.image.load("assets/sprites/misc/Player.png").convert_alpha()
-        self.cross_img = pygame.image.load("assets/sprites/misc/RedCross.png").convert_alpha()
-
-        # Hover overlay (verde/rojo)
-        self._hover_overlay = pygame.Surface((1, 1), pygame.SRCALPHA)
+        # Sprites HD + render (solo visual: ver utils/maze_visuals.py)
+        self.visuals = MazeVisuals()
+        self.cell_px = 32
+        self.border_px = 16
 
         # Volúmenes
         self.settings.apply_music_volume()
@@ -317,12 +307,16 @@ class MazeGameScreen:
 
         self.maze_env.goal = None
 
+        self.visuals.reset(self.maze_env.walls, tuple(self.maze_env.agent), seed=int(seed))
+
     def _finish_episode(self, *, reached: bool, term_reason: str) -> None:
         self.state = "done"
         self.done_tick = pygame.time.get_ticks()
 
         if reached:
             self.last_episode_result = "CAUGHT"
+            if self.player_pos is not None:
+                self.visuals.on_catch(self.player_pos)
             if self.caught_sound:
                 self.caught_sound.play()
         else:
@@ -388,12 +382,8 @@ class MazeGameScreen:
 
         rows = int(getattr(self.maze_cfg, "height", 12))
         cols = int(getattr(self.maze_cfg, "width", 12))
-        cell = min(self.maze_rect.width / cols, self.maze_rect.height / rows)
-        grid_w = int(cell * cols)
-        grid_h = int(cell * rows)
-
-        self.grid_rect = pygame.Rect(0, 0, grid_w, grid_h)
-        self.grid_rect.center = self.maze_rect.center
+        # Celda entera (sin costuras) + medio tile de marco alrededor
+        self.grid_rect, self.cell_px, self.border_px = MazeVisuals.layout(self.maze_rect.inflate(-12, -12), rows, cols)
 
     # ----------------------
     # TEXT HELPERS (fit / wrap)
@@ -611,38 +601,15 @@ class MazeGameScreen:
         pygame.draw.rect(self.screen, (90, 90, 90), self.maze_rect, 3)
         pygame.draw.rect(self.screen, (150, 150, 150), self.maze_rect, 2)
 
-        pygame.draw.rect(self.screen, (18, 20, 30), self.grid_rect)
-        pygame.draw.rect(self.screen, (60, 60, 70), self.grid_rect, 2)
-
-        rows = int(self.maze_cfg.height)
-        cols = int(self.maze_cfg.width)
-        cell_w, cell_h = self._cell_size()
-
-        self._hover_overlay = pygame.Surface((max(1, int(cell_w)), max(1, int(cell_h))), pygame.SRCALPHA)
-        if self.state == "placing" and self.mouse_in_maze_pos is not None:
-            self._hover_overlay.fill((50, 220, 120, 70) if self.mouse_valid else (220, 60, 60, 70))
-
-        for r in range(rows):
-            for c in range(cols):
-                x = int(self.grid_rect.left + c * cell_w)
-                y = int(self.grid_rect.top + r * cell_h)
-                rect = pygame.Rect(x, y, math.ceil(cell_w), math.ceil(cell_h))
-
-                # pixel art friendly: scale normal
-                self.screen.blit(pygame.transform.scale(self.floor_img, (rect.width, rect.height)), rect)
-
-                ch = self._grid_char_at(r, c)
-                if ch == "#":
-                    self.screen.blit(pygame.transform.scale(self.wall_img, (rect.width, rect.height)), rect)
-                elif ch == "G":
-                    self.screen.blit(pygame.transform.scale(self.player_img, (rect.width, rect.height)), rect)
-                elif ch == "A":
-                    img_src = self.ghost_img.get(self.current_action, self.ghost_img["idle"])
-                    self.screen.blit(pygame.transform.scale(img_src, (rect.width, rect.height)), rect)
-
-                if self.state == "placing" and self.mouse_in_maze_pos == (r, c):
-                    self.screen.blit(self._hover_overlay, rect.topleft)
-                    self.screen.blit(pygame.transform.scale(self.cross_img, (rect.width, rect.height)), rect)
+        self.visuals.draw(
+            self.screen,
+            self.grid_rect,
+            self.cell_px,
+            self.border_px,
+            state=self.state,
+            hover=self.mouse_in_maze_pos,
+            hover_ok=self.mouse_valid,
+        )
 
     def _draw_controls(self):
         mouse_pos = pygame.mouse.get_pos()
@@ -655,13 +622,19 @@ class MazeGameScreen:
 
         cur_steps = int(getattr(self.maze_env, "t", 0))
         cur_stepsLabel = self.font_button.render(str(cur_steps), False, (230, 230, 230))
-        self.screen.blit(cur_stepsLabel, cur_stepsLabel.get_rect(center=self.ghost_score_pos))
+        steps_num_rect = cur_stepsLabel.get_rect(center=self.ghost_score_pos)
+        self.screen.blit(cur_stepsLabel, steps_num_rect)
+        icon = self.visuals.sprite("ui/ui_steps.png", 28)
+        self.screen.blit(icon, icon.get_rect(midright=(steps_num_rect.left - 8, steps_num_rect.centery)))
 
         limit_title = self.font_button.render("LIMIT", False, (230, 230, 230))
         self.screen.blit(limit_title, limit_title.get_rect(center=self.player_title_pos))
 
         limitLabel = self.font_button.render(str(self.max_steps), False, (230, 230, 230))
-        self.screen.blit(limitLabel, limitLabel.get_rect(center=self.player_score_pos))
+        limit_num_rect = limitLabel.get_rect(center=self.player_score_pos)
+        self.screen.blit(limitLabel, limit_num_rect)
+        icon = self.visuals.sprite("ui/ui_limit.png", 28)
+        self.screen.blit(icon, icon.get_rect(midleft=(limit_num_rect.right + 8, limit_num_rect.centery)))
 
     # ----------------------
     # INPUT VALIDATION (PLACEMENT)
@@ -711,6 +684,7 @@ class MazeGameScreen:
             pass
 
         self.state = "running"
+        self.visuals.on_player_placed(pos)
 
     # ----------------------
     # PPO INFERENCE STEP
@@ -750,7 +724,9 @@ class MazeGameScreen:
         self.current_action = action
         self._ppo_steps += 1
 
+        prev_agent = tuple(self.maze_env.agent)
         next_obs, reward, done, info = self.maze_env.step(action)
+        self.visuals.on_ghost_step(prev_agent, tuple(self.maze_env.agent), action, self.step_ms)
         self._obs = next_obs
         self._info = info
 
@@ -838,6 +814,8 @@ class MazeGameScreen:
                             else:
                                 if ok:
                                     self._commit_goal(cell)
+                                else:
+                                    self.visuals.on_invalid_click(cell)
 
             self.screen.fill((10, 12, 18))
             self._draw_title()
