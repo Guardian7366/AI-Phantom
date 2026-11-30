@@ -1,31 +1,65 @@
 # AI Phantom
 
-Proyecto RL sin gymnasium para resolver laberintos 2D.
+Juego de laberinto 2D en pygame con un fantasma entrenado por aprendizaje por refuerzo (PPO + BC/DAgger)
+que recorre el laberinto para atrapar al jugador. Sin gymnasium.
 
-## Quick start
+## Requisitos
 
-1. Runs a quick test of the maze environment and BFS planner to ensure everything works.
-
-```
-python -m scripts.smoke_test
-```
-
-2. Trains a PPO agent in the maze environment (phase 0, no walls).
+- Python 3.10 o superior (probado con 3.11), `numpy>=2`, `pygame-ce`, `torch>=2.7`.
+- [Git LFS](https://git-lfs.com): los checkpoints (`results/checkpoints/**/*.pt`) se guardan con LFS.
 
 ```
-python -m scripts.train_ppo
+git lfs install
+git clone https://github.com/Guardian7366/AI-Phantom
+cd AI-Phantom
+python -m venv venv311 && source venv311/bin/activate   # en Windows: venv311\Scripts\activate
+pip install -r requirements.txt        # para correr tests: requirements-dev.txt
+python -m scripts.check_cuda           # opcional: muestra si torch ve la GPU
 ```
 
-3. Pretrains a behavioral cloning (BC) agent for phase 1 (with walls), using teacher trajectories.
+Si ya clonaste sin LFS, ejecuta `git lfs pull`. Todos los comandos se lanzan desde la raíz del repo.
+
+## Jugar
 
 ```
-python -m scripts.pretrain_bc_phase1
+python main.py
 ```
 
-4. Trains a PPO agent in the maze environment (phase 1, with walls), possibly using BC warm-start.
+En el menú elige **Maze** para entrenar desde la interfaz o **Maze Game** para jugar contra el fantasma.
+El juego busca el checkpoint en este orden (ver `utils/maze_game.py`): v2 (`results/checkpoints/v2/ghost_v2_nobfs.pt`),
+luego `final_phase1.pt`, `best_phase1.pt` y `best_phase0.pt`. Sin ningún checkpoint, **Maze Game** aparece bloqueado.
+Los checkpoints guardan su arquitectura, así que el juego construye la red correcta.
+
+## Entrenar
+
+Fantasma v2 (recomendado, ver más abajo):
 
 ```
-python -m scripts.train_phase1
+python -m scripts.train_v2 --out results/checkpoints/v2/ghost_v2_nobfs.pt --minutes 30
+```
+
+Pipeline original (red v1, por fases):
+
+```
+python -m scripts.smoke_test            # prueba rápida de entorno y planificador BFS
+python -m scripts.train_ppo             # fase 0: sin paredes
+python -m scripts.pretrain_bc_phase1    # BC con trayectorias del maestro BFS
+python -m scripts.train_phase1          # fase 1: con paredes, arranque opcional desde BC
+```
+
+Consejo de entrenamiento v1: el entrenamiento es acumulativo; correrlo 2 veces seguidas sube el rendimiento
+(≈ 8.5–9.0), pero no una tercera vez. No hay garantía de llegar a 1.0.
+
+Cada corrida guarda sus métricas en `results/runs/<nombre>_<fecha>/` (`metrics.csv` y `metrics.jsonl`).
+Esa carpeta **no se versiona** (está en `.gitignore`). `AI_PHANTOM_TOTAL_UPDATES` y `AI_PHANTOM_RUN_NAME`
+ajustan la corrida de `train_phase1`.
+
+## Evaluar
+
+```
+python -m scripts.eval_fixed --ckpt results/checkpoints/v2/ghost_v2_nobfs.pt
+python -m scripts.eval_chase --set results/eval_sets/val_v1.npz --n 200   # persecución; no necesita torch
+python -m pytest tests -q                                                  # tests (requiere requirements-dev.txt)
 ```
 
 ## Evaluación fiable (conjuntos congelados)
@@ -46,7 +80,7 @@ Los casos (paredes, inicio, meta) viven en `results/eval_sets/*.npz`. Dos modos 
 python -m scripts.eval_fixed --ckpt results/checkpoints/final_phase1.pt
 ```
 
-Parada automática de `train_phase1`: VAL ≥ 0.985 → se corre `test_v1`; se detiene si SR ≥ 0.99 **y** el
+Los reportes se escriben en `results/eval_reports/` (se versionan). Parada automática de `train_phase1`: VAL ≥ 0.985 → se corre `test_v1`; se detiene si SR ≥ 0.99 **y** el
 límite inferior de Wilson 95% ≥ 0.98. Cada corrida guarda sus métricas en `results/runs/phase1_<fecha>/`
 (`val_fixed`, `test_stop`, con causas de fallo). `AI_PHANTOM_TOTAL_UPDATES` y `AI_PHANTOM_RUN_NAME` permiten
 ajustar la corrida.
@@ -69,6 +103,27 @@ python -m scripts.eval_fixed --ckpt results/checkpoints/v2/ghost_v2_nobfs.pt
 ```
 
 `holdout_24` (500 laberintos 24×24) mide generalización a grillas más grandes; la red v1 no puede correrlo.
+
+## Percepción parcial y jugador móvil (puntos 5 y 6)
+
+`ai_phantom/behavior/` contiene el cerebro del fantasma (`ghost_brain.py`: patrulla, investiga, alerta,
+persigue y busca con visión por línea de vista), la percepción (`perception.py`) y el jugador móvil con energía
+(`player_controller.py`). El cerebro entrega una celda *creída* donde hoy va la meta real, de modo que la
+política RL navega sin cambios. `scripts/eval_chase.py` mide este comportamiento; su integración en el juego
+se publica en un PR aparte.
+
+## Estructura
+
+| Carpeta | Contenido |
+|---|---|
+| `ai_phantom/agents/ppo` | redes (v1 y v2 recurrente), PPO, políticas |
+| `ai_phantom/envs/maze` | entorno, generadores procedurales y currículo |
+| `ai_phantom/eval` | evaluación por lotes, conjuntos congelados, estadística (Wilson) |
+| `ai_phantom/behavior` | percepción y cerebro del fantasma, jugador |
+| `scripts/` | entrenamiento, evaluación y utilidades |
+| `utils/`, `main.py` | interfaz pygame (menús, juego, entrenamiento) |
+| `assets/` | sprites, fuentes, sonidos |
+| `results/` | `checkpoints/` (LFS), `eval_sets/`, `eval_reports/` (versionados); `runs/` (no versionado) |
 
 ### v2 entrenado con laberintos procedurales
 

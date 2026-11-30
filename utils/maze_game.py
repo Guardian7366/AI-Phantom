@@ -12,6 +12,10 @@ import torch
 
 from ai_phantom.agents.ppo import Policy
 from ai_phantom.agents.ppo.factory import arch_from_extra, build_model
+from ai_phantom.behavior import (
+    BrainConfig, GhostBrain, GhostState, PlayerConfig, Stamina, neighbors, spawn_far_hidden,
+)
+from ai_phantom.behavior.pilot import RLPilot
 from ai_phantom.core import load_checkpoint, select_device
 from ai_phantom.envs.maze.maze_env import MazeConfig, MazeEnv
 from ai_phantom.envs.maze.maze_utils import bfs_distance_map  # BFS SOLO para reachability/distancia (NO control)
@@ -29,14 +33,17 @@ class MazeGameScreen:
 
     Reglas clave:
     - El entorno (MazeConfig) se adapta al checkpoint (phase/env_cfg/stage/wp/...).
-    - El usuario coloca la "persona" (goal) con click, PERO:
-      * debe ser alcanzable (BFS)
-      * debe respetar un límite de distancia (dist_cap) para ser "justo"
-    - El fantasma se mueve con PPO determinista (sin BFS fallback).
+    - El jugador (la "persona") se mueve con WASD / flechas; SHIFT = correr (gasta
+      energía y hace ruido). Aparece solo, lejos del fantasma y fuera de su vista.
+      Modo opcional (tecla M): colocar al jugador con click (alcanzable + dist_cap).
+    - El fantasma NO ve a través de paredes: su cerebro (ai_phantom/behavior) decide
+      dónde CREE que está el jugador (visto / oído / última posición / búsqueda) y la
+      política PPO navega hacia ese objetivo creído. Estados: patrol, investigate,
+      alert, chase, search.
 
     Nota importante:
-    - BFS se usa SOLO en placement para validar alcanzable/distancia.
-      En running NO se llama BFS (contador BFS(running) debe ser 0).
+    - BFS se usa en placement (validación) y dentro del cerebro para elegir a dónde
+      buscar; la navegación la hace siempre la política PPO.
     - Modelo v2 (results/checkpoints/v2/ghost_v2_nobfs.pt): la red NO recibe el
       canal de distancia BFS; planifica sola con su red convolucional recurrente.
       Los checkpoints v1 sí lo reciben como entrada (include_dist_channel=True).
@@ -79,7 +86,29 @@ class MazeGameScreen:
         self.current_action = "idle"
         self._obs: Optional[np.ndarray] = None
         self._info: Optional[Dict[str, Any]] = None
-        self.player_pos: Optional[Pos] = None  # la “persona”/meta
+        self.player_pos: Optional[Pos] = None  # la “persona” (ahora móvil)
+
+        # Jugador móvil + cerebro del fantasma (puntos 5 y 6)
+        self.placement_mode = "auto"  # "auto" (aparece solo) | "click" (se coloca con click)
+        self.grace_ms = 900           # el jugador ve aparecer al fantasma antes de que se mueva
+        self.player_cfg = PlayerConfig()
+        self.stamina = Stamina(self.player_cfg)
+        self.brain: Optional[GhostBrain] = None
+        self.pilot: Optional[RLPilot] = None
+        self._brain_t = 0
+        self._brain_next_ms = 0
+        self._ghost_next_ms = 0
+        self._player_next_ms = 0
+        self._stamina_next_ms = 0
+        self._grace_until = 0
+        self._dir_stack: List[str] = []
+        self._pending_dir: Optional[str] = None
+        self._player_noise = 0.0
+        self._player_sprinting = False
+        self._player_speed = 0.7
+        self._ghost_state = GhostState.PATROL
+        self._brain_out = None
+        self._rng = np.random.default_rng()
 
         # Debug anti-sospecha (PPO-only)
         self._bfs_calls_placing = 0
@@ -262,6 +291,7 @@ class MazeGameScreen:
             nan_repl=0.0,
             fallback_action=0,
         )
+        self.pilot = RLPilot(self.policy, self.maze_env)
 
         try:
             print(f"✅ Loaded: {ckpt_path}")
@@ -327,6 +357,23 @@ class MazeGameScreen:
         self.maze_env.goal = None
 
         self.visuals.reset(self.maze_env.walls, tuple(self.maze_env.agent), seed=int(seed))
+        self.visuals.ghost_mode = None
+        self.visuals.player_mode = None
+        self.brain = None
+        self._brain_out = None
+        self._dir_stack.clear()
+        self._pending_dir = None
+        self._ghost_state = GhostState.PATROL
+        self._player_noise = 0.0
+        self._player_sprinting = False
+
+        # Modo automático: el jugador aparece lejos y fuera de la vista del fantasma
+        if self.placement_mode == "auto":
+            spot = spawn_far_hidden(
+                self.maze_env.walls, tuple(self.maze_env.agent), self._rng,
+                vision_radius=float(BrainConfig().vision_radius),
+            )
+            self._commit_goal(spot)
 
     def _finish_episode(self, *, reached: bool, term_reason: str) -> None:
         self.state = "done"
@@ -334,6 +381,7 @@ class MazeGameScreen:
 
         if reached:
             self.last_episode_result = "CAUGHT"
+            self._ghost_state = GhostState.CHASE
             if self.player_pos is not None:
                 self.visuals.on_catch(self.player_pos)
             if self.caught_sound:
@@ -341,7 +389,9 @@ class MazeGameScreen:
         else:
             if len(term_reason) > 24:
                 term_reason = term_reason[:24] + "..."
-            self.last_episode_result = f"FAILED ({term_reason})"
+            self.last_episode_result = "ESCAPED" if term_reason == "escaped" else f"FAILED ({term_reason})"
+            self.visuals.ghost_mode = None
+            self.visuals.player_mode = None
 
     # ----------------------
     # UI: BUTTONS & LAYOUT
@@ -548,9 +598,10 @@ class MazeGameScreen:
         pygame.draw.line(self.screen, (50, 50, 60), (0, self.banner_rect.bottom), (self.banner_rect.width, self.banner_rect.bottom), 2)
 
         if self.state == "placing":
-            msg = f"CLICK TO PLACE PERSON (Reachable) | Distance <= {self.dist_cap}"
+            msg = f"CLICK TO PLACE PERSON (Reachable) | Distance <= {self.dist_cap} | M: auto spawn"
         elif self.state == "running":
-            msg = "Ghost is Searching... (CONTROL: PPO deterministic | NO BFS)"
+            st = self._ghost_state.value.upper()
+            msg = f"WASD/ARROWS: move | SHIFT: sprint | Ghost: {st} | M: placement mode"
         else:
             msg = f"{self.last_episode_result}  |  (Click the maze to play again)"
 
@@ -590,12 +641,10 @@ class MazeGameScreen:
 
         put_big("INFO")
         put_line(f"CKPT: {os.path.basename(self.ckptpath)}", ellipsis=True)
-        put_line("CONTROL: PPO (no BFS)")
+        put_line("CONTROL: PPO + BRAIN")
         put_line(f"PPO SR: {self.model_sr:.3f}" if self.model_sr >= 0 else "PPO SR: unknown")
-        put_line(f"PHASE: {self.phase}")
         if self.cur_stage >= 0:
             put_line(f"STAGE: {self.cur_stage}")
-        put_line(f"WALL_PROB: {self.cur_wall_prob:.3f}")
         #put_line(f"MIN_MANHATTAN: {self.cur_min_manhattan}")
         put_line(f"MAX_STEPS: {self.max_steps}")
         put_line(f"DIST_CAP: {self.dist_cap}")
@@ -606,8 +655,19 @@ class MazeGameScreen:
 
         put_line(f"STATE: {self.state.upper()}")
         #put_line(f"PPO_STEPS: {self._ppo_steps}")
-        put_line(f"BFS(placing): {self._bfs_calls_placing}")
-        put_line(f"BFS(running): {self._bfs_calls_running}")
+        put_line(f"MODE: {self.placement_mode.upper()} (M)")
+        if self.state in ("running", "done") and self.brain is not None:
+            put_line(f"GHOST: {self._ghost_state.value.upper()}")
+            put_line("ENERGY" + ("  (SPRINT)" if self._player_sprinting else "  (TIRED)" if self.stamina.exhausted else ""))
+            if y + 14 <= max_y:
+                bar = pygame.Rect(x, y, max_w, 12)
+                pygame.draw.rect(self.screen, (40, 44, 58), bar)
+                fill = bar.copy()
+                fill.width = int(bar.width * max(0.0, min(1.0, self.stamina.energy)))
+                color = (230, 120, 60) if self.stamina.exhausted else (90, 210, 190)
+                pygame.draw.rect(self.screen, color, fill)
+                pygame.draw.rect(self.screen, (120, 120, 130), bar, 1)
+                y += 20
 
         if self.state == "placing" and self.mouse_in_maze_pos is not None:
             y += 6
@@ -688,72 +748,146 @@ class MazeGameScreen:
         return ok, reason
 
     def _commit_goal(self, pos: Pos) -> None:
-        self.player_pos = pos
-        self.maze_env.goal = tuple(pos)
-
-        try:
-            self._bfs_calls_placing += 1
-            self.maze_env._dist_map = bfs_distance_map(self.maze_env.walls, tuple(pos))
-        except Exception:
-            pass
-
-        try:
-            self._obs = self.maze_env._make_obs()
-        except Exception:
-            pass
-
+        """Coloca al jugador (auto o click), crea el cerebro del fantasma y arranca el episodio."""
+        self.player_pos = tuple(pos)
+        self.maze_env.goal = tuple(pos)  # solo para la observación inicial; luego manda el objetivo creído
+        self.stamina = Stamina(self.player_cfg)
+        self.brain = GhostBrain(self.maze_env.walls, self._rng)
+        self._brain_t = 0
+        now = pygame.time.get_ticks()
+        self._grace_until = now + self.grace_ms
+        self._brain_next_ms = self._ghost_next_ms = self._player_next_ms = self._stamina_next_ms = self._grace_until
+        self._obs = None
         self.state = "running"
-        self.visuals.on_player_placed(pos)
+        self.visuals.on_player_placed(self.player_pos)
 
     # ----------------------
-    # PPO INFERENCE STEP
+    # PLAYER (WASD + energía)
     # ----------------------
-    def _obs_to_model_device(self, obs_np: np.ndarray) -> torch.Tensor:
-        obs_t = torch.from_numpy(obs_np).unsqueeze(0).float()
-        try:
-            model_dev = next(self.policy.model.parameters()).device
-        except Exception:
-            model_dev = torch.device("cpu")
-        if obs_t.device != model_dev:
-            obs_t = obs_t.to(model_dev)
-        return obs_t
+    _KEY_DIR = {
+        pygame.K_w: "up", pygame.K_UP: "up",
+        pygame.K_s: "down", pygame.K_DOWN: "down",
+        pygame.K_a: "left", pygame.K_LEFT: "left",
+        pygame.K_d: "right", pygame.K_RIGHT: "right",
+    }
+    _DIR_DELTA = {"up": (-1, 0), "down": (1, 0), "left": (0, -1), "right": (0, 1)}
+
+    def _handle_move_key(self, event) -> None:
+        d = self._KEY_DIR.get(event.key)
+        if d is None:
+            return
+        if event.type == pygame.KEYDOWN:
+            if d in self._dir_stack:
+                self._dir_stack.remove(d)
+            self._dir_stack.append(d)
+            self._pending_dir = d  # un toque rápido también cuenta
+        elif d in self._dir_stack:
+            self._dir_stack.remove(d)
+
+    def _desired_dir(self) -> Optional[str]:
+        if self._dir_stack:
+            return self._dir_stack[-1]
+        return self._pending_dir
+
+    def _update_player(self) -> None:
+        if self.state != "running" or self.player_pos is None:
+            return
+        now = pygame.time.get_ticks()
+        if now < self._grace_until:
+            return
+
+        want = self._desired_dir()
+        sprint_key = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+
+        # La energía avanza al ritmo base del fantasma (1 tick = step_ms)
+        while now >= self._stamina_next_ms:
+            self._stamina_next_ms += self.step_ms
+            self._player_speed, self._player_noise = self.stamina.tick(sprint_key, want is not None)
+            self._player_sprinting = bool(sprint_key and want is not None and self._player_speed >= self.player_cfg.sprint_speed)
+
+        if want is None or now < self._player_next_ms:
+            return
+        dr, dc = self._DIR_DELTA[want]
+        new = (self.player_pos[0] + dr, self.player_pos[1] + dc)
+        self._pending_dir = None
+        rows, cols = self.maze_env.walls.shape
+        if not (0 <= new[0] < rows and 0 <= new[1] < cols) or bool(self.maze_env.walls[new]):
+            return
+        speed = self._player_speed if self._player_speed > 0 else self.player_cfg.walk_speed
+        interval = int(self.step_ms / max(0.1, speed))
+        self._player_next_ms = now + interval
+        self.player_pos = new
+        self.visuals.set_player_pos(new, interval)
+        if new == tuple(self.maze_env.agent):
+            self._finish_episode(reached=True, term_reason="caught")
+
+    # ----------------------
+    # GHOST: cerebro (creencia) + PPO (navegación)
+    # ----------------------
+    def _update_brain(self, now: int) -> None:
+        """Una decisión del cerebro por tick base (step_ms)."""
+        while now >= self._brain_next_ms and self.state == "running":
+            self._brain_next_ms += self.step_ms
+            ghost = tuple(self.maze_env.agent)
+            out = self.brain.update(ghost, tuple(self.player_pos), self._player_noise, self._brain_t)
+            self._brain_t += 1
+            self._brain_out = out
+            self._ghost_state = out.state
+            if out.pause or out.speed_mult <= 0.0:
+                self._ghost_next_ms = max(self._ghost_next_ms, now + self.step_ms)
+
+    def _sync_visual_modes(self) -> None:
+        st = self._ghost_state
+        mode = {
+            GhostState.PATROL: "patrol", GhostState.INVESTIGATE: "search", GhostState.SEARCH: "search",
+            GhostState.ALERT: "alert", GhostState.CHASE: "chase",
+        }[st]
+        self.visuals.ghost_mode = mode if self.state == "running" else None
+        scared = st in (GhostState.CHASE, GhostState.ALERT)
+        if not scared and self.player_pos is not None:
+            g = self.maze_env.agent
+            scared = abs(g[0] - self.player_pos[0]) + abs(g[1] - self.player_pos[1]) <= 3
+        self.visuals.player_mode = "scared" if (scared and self.state == "running") else None
 
     def _update_ghost(self) -> None:
-        if self.state != "running":
+        if self.state != "running" or self.player_pos is None or self.brain is None:
             return
-        if self.player_pos is None or self.maze_env.goal is None:
+        now = pygame.time.get_ticks()
+        if now < self._grace_until:
             return
 
-        if pygame.time.get_ticks() - self.current_tick <= self.step_ms:
+        self._update_brain(now)
+        out = getattr(self, "_brain_out", None)
+        self._sync_visual_modes()
+        if out is None or self.state != "running":
             return
-        self.current_tick = pygame.time.get_ticks()
+        if now < self._ghost_next_ms or out.pause or out.speed_mult <= 0.0 or out.target is None:
+            return
+        ghost = tuple(self.maze_env.agent)
+        if out.target == ghost:
+            return
 
-        if self._obs is None:
-            try:
-                self._obs = self.maze_env._make_obs()
-            except Exception:
-                return
+        interval = int(self.step_ms / out.speed_mult)
+        self._ghost_next_ms = now + interval
 
-        obs_t = self._obs_to_model_device(self._obs)
-
-        with torch.no_grad():
-            out = self.policy.act(obs_t, deterministic=True)
-
-        action = int(out.action.item())
+        # Muestreo con temperatura solo al patrullar/buscar; al perseguir, determinista
+        det = out.state in (GhostState.CHASE, GhostState.ALERT)
+        action = self.pilot.act(out.target, deterministic=det)
         self.current_action = action
         self._ppo_steps += 1
 
-        prev_agent = tuple(self.maze_env.agent)
-        next_obs, reward, done, info = self.maze_env.step(action)
-        self.visuals.on_ghost_step(prev_agent, tuple(self.maze_env.agent), action, self.step_ms)
-        self._obs = next_obs
-        self._info = info
+        prev_agent = ghost
+        self.maze_env.step(action)  # mueve al fantasma; reached/done del entorno se ignoran (la meta es una creencia)
+        new_agent = tuple(self.maze_env.agent)
+        self.visuals.on_ghost_step(prev_agent, new_agent, action, interval)
+        self._obs = None
 
-        if done:
+        if new_agent == tuple(self.player_pos):
             self.current_action = "idle"
-            reached = bool(info.get("reached", False))
-            term_reason = str(info.get("term_reason", "done"))
-            self._finish_episode(reached=reached, term_reason=term_reason)
+            self._finish_episode(reached=True, term_reason="caught")
+        elif int(self.maze_env.t) >= int(self.max_steps):
+            self.current_action = "idle"
+            self._finish_episode(reached=False, term_reason="escaped")
 
     # ----------------------
     # INTERACTION
@@ -771,6 +905,12 @@ class MazeGameScreen:
 
         return None
 
+    def _toggle_placement_mode(self) -> None:
+        """M: alterna entre aparición automática y colocar al jugador con click."""
+        self.placement_mode = "click" if self.placement_mode == "auto" else "auto"
+        if self.state in ("placing", "done"):
+            self._new_episode()
+
     # ----------------------
     # MAIN LOOP
     # ----------------------
@@ -783,6 +923,8 @@ class MazeGameScreen:
                 if pygame.time.get_ticks() - self.done_tick > self.done_cooldown_ms:
                     self._new_episode()
 
+            if self.state == "running":
+                self._update_player()
             if self.state == "running":
                 self._update_ghost()
 
@@ -809,6 +951,11 @@ class MazeGameScreen:
 
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     return "selection"
+
+                if event.type in (pygame.KEYDOWN, pygame.KEYUP):
+                    self._handle_move_key(event)
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_m:
+                    self._toggle_placement_mode()
 
                 if event.type == pygame.MOUSEBUTTONDOWN:
                     if (self.maze_rect.collidepoint(event.pos) or self.stats_rect.collidepoint(event.pos)) and self.click_sound:

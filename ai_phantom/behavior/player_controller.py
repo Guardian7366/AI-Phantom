@@ -6,12 +6,12 @@ Las velocidades son celdas por tick.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 
 from .grid import Pos, bfs_dist, free_cells, neighbors
-from .perception import can_see, line_of_sight
+from .perception import can_see
 
 
 @dataclass

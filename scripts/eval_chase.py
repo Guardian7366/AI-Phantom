@@ -33,11 +33,21 @@ def _load_behavior():
 B = _load_behavior()
 
 
-def run_episode(walls, ghost0, rng, *, omniscient=False, max_ticks=256, brain_cfg=None, player_cfg=None):
+def run_episode(walls, ghost0, rng, *, omniscient=False, max_ticks=256, brain_cfg=None, player_cfg=None, pilot=None):
     player = B.spawn_far_hidden(walls, ghost0, rng)
     evader = B.ScriptedEvader(walls, rng, player_cfg)
     brain = B.GhostBrain(walls, rng, brain_cfg)
     ghost, acc = ghost0, 0.0
+    if pilot is not None:
+        pilot.env.load_case(walls, ghost0, player)
+
+    def move(target, st):
+        if pilot is None:
+            return B.greedy_step(walls, ghost, target, rng)
+        if target is None or target == ghost:
+            return ghost
+        pilot.env.step(pilot.act(target, deterministic=(st in ("chase", "alert"))))
+        return tuple(int(x) for x in pilot.env.agent)
     states, hist, seen_ticks, first_seen = Counter(), [], 0, None
     losses, prev_st = 0, None
     for t in range(max_ticks):
@@ -56,7 +66,7 @@ def run_episode(walls, ghost0, rng, *, omniscient=False, max_ticks=256, brain_cf
         ghost_t0, acc = ghost, acc + (0.0 if pause else mult)
         while acc >= 1.0:
             acc -= 1.0
-            ghost = B.greedy_step(walls, ghost, target, rng)
+            ghost = move(target, st)
             hist.append(ghost)
             if ghost == player:
                 return dict(caught=True, t=t, states=states, osc=_osc(hist), seen=seen_ticks, first=first_seen, losses=losses)
@@ -78,12 +88,20 @@ def main():
     ap.add_argument("--set", default="results/eval_sets/val_v1.npz")
     ap.add_argument("--n", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--ckpt", default=None, help="checkpoint .pt: usa la política RL como piloto (si no, BFS voraz)")
     a = ap.parse_args()
     d = np.load(a.set, allow_pickle=True)
     n = min(a.n, len(d["walls"]))
+    pilot = None
+    if a.ckpt:
+        import torch
+        from ai_phantom.behavior.pilot import RLPilot, load_policy
+        from ai_phantom.envs.maze.maze_env import MazeEnv
+        policy, mcfg, _ = load_policy(a.ckpt)
+        pilot = RLPilot(policy, MazeEnv(mcfg, seed=0))
     for label, omni in (("omnisciente (hoy)", True), ("percepción parcial", False)):
         rng = np.random.default_rng(a.seed)
-        rs = [run_episode(d["walls"][i].astype(bool), tuple(int(x) for x in d["agents"][i]), rng, omniscient=omni)
+        rs = [run_episode(d["walls"][i].astype(bool), tuple(int(x) for x in d["agents"][i]), rng, omniscient=omni, pilot=pilot)
               for i in range(n)]
         cap = np.mean([r["caught"] for r in rs])
         ts = [r["t"] for r in rs if r["caught"]] or [0]

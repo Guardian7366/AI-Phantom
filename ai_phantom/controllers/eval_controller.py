@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import Dict, Any, Optional
 
 import torch
-import torch.nn.functional as F
 from ai_phantom.agents.ppo.logits_utils_extra import fix_all_neginf_rows
 from ai_phantom.agents.ppo.action_mask import mask_invalid_actions
 from ai_phantom.agents.ppo.logits_utils import sanitize_logits_keep_neginf
